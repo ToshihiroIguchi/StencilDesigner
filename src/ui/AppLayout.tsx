@@ -29,7 +29,7 @@ export const AppLayout: React.FC = () => {
     gridSnap, gridSize, setGridSettings
   } = store;
   
-  const [activeTab, setActiveTab] = useState<'info' | 'layer' | 'check'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'layers' | 'checks' | 'loadinfo'>('info');
   const [measurement, setMeasurement] = useState<{ dist: number, dx: number, dy: number } | null>(null);
   const [arraySettings, setArraySettings] = useState({ countX: 2, countY: 1, pitchX: 10, pitchY: 10 });
   const [offsetValue, setOffsetValue] = useState(0.1);
@@ -111,8 +111,8 @@ export const AppLayout: React.FC = () => {
 
   const handleSubtract = async () => {
     if (selectedEntities.length !== 2 || !workerRef.current) return;
-    const [sub, clip] = selectedEntities;
-    if (sub.type !== 'polyline' || clip.type !== 'polyline') return;
+    const [sub, clip] = selectedEntities as any;
+    if (!['polyline', 'circle'].includes(sub.type) || !['polyline', 'circle'].includes(clip.type)) return;
     const results = await workerRef.current.subtract(sub, clip);
     if (results.length > 0) {
       executeCommand(new CompositeCommand('Subtract Shapes', [
@@ -179,8 +179,9 @@ export const AppLayout: React.FC = () => {
         <aside className="right-panel">
           <div className="panel-tabs">
             <button className={`tab ${activeTab === 'info' ? 'active' : ''}`} onClick={() => setActiveTab('info')}><Info size={14} /> Info</button>
-            <button className={`tab ${activeTab === 'layer' ? 'active' : ''}`} onClick={() => setActiveTab('layer')}><Layers size={14} /> Layer</button>
-            <button className={`tab ${activeTab === 'check' ? 'active' : ''}`} onClick={() => setActiveTab('check')}><ShieldCheck size={14} /> Check</button>
+            <button className={`tab ${activeTab === 'layers' ? 'active' : ''}`} onClick={() => setActiveTab('layers')}><Layers size={14} /> Layers</button>
+            <button className={`tab ${activeTab === 'checks' ? 'active' : ''}`} onClick={() => setActiveTab('checks')}><ShieldCheck size={14} /> Checks</button>
+            <button className={`tab ${activeTab === 'loadinfo' ? 'active' : ''}`} onClick={() => setActiveTab('loadinfo')}><Info size={14} /> Load Info</button>
           </div>
           
           <div className="panel-content">
@@ -201,7 +202,9 @@ export const AppLayout: React.FC = () => {
                       <button className="btn flex-1" onClick={handleOffset}><MoveHorizontal size={14} /> Offset</button>
                       <button className="btn flex-1" onClick={handleFillet}><CornerUpLeft size={14} /> Fillet</button>
                     </div>
-                    {selectedEntities.length === 2 && (
+                    {selectedEntities.length === 2 && 
+                     ['polyline', 'circle'].includes(selectedEntities[0].type) && 
+                     ['polyline', 'circle'].includes(selectedEntities[1].type) && (
                        <button className="btn w-full mb-4" onClick={handleSubtract}><Scissors size={14} /> Subtract</button>
                     )}
                     
@@ -234,17 +237,17 @@ export const AppLayout: React.FC = () => {
                         
                         {ent.type === 'circle' && (
                           <>
-                            <div className="prop-row"><span className="prop-label">Radius</span><input type="number" step="0.1" className="input-field" value={ent.radius} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { radius: Number(e.target.value) }, store))} /></div>
-                            <div className="prop-row"><span className="prop-label">Center X</span><input type="number" step="0.1" className="input-field" value={ent.center.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: Number(e.target.value), y: ent.center.y } }, store))} /></div>
-                            <div className="prop-row"><span className="prop-label">Center Y</span><input type="number" step="0.1" className="input-field" value={ent.center.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: ent.center.x, y: Number(e.target.value) } }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Radius</span><input type="number" step="0.001" className="input-field" value={ent.radius} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { radius: Number(e.target.value) }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Center X</span><input type="number" step="0.001" className="input-field" value={ent.center.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: Number(e.target.value), y: ent.center.y } }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Center Y</span><input type="number" step="0.001" className="input-field" value={ent.center.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: ent.center.x, y: Number(e.target.value) } }, store))} /></div>
                           </>
                         )}
                         {ent.type === 'line' && (
                           <>
-                            <div className="prop-row"><span className="prop-label">Start X</span><input type="number" step="0.1" className="input-field" value={ent.start.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { start: { x: Number(e.target.value), y: ent.start.y } }, store))} /></div>
-                            <div className="prop-row"><span className="prop-label">Start Y</span><input type="number" step="0.1" className="input-field" value={ent.start.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { start: { x: ent.start.x, y: Number(e.target.value) } }, store))} /></div>
-                            <div className="prop-row"><span className="prop-label">End X</span><input type="number" step="0.1" className="input-field" value={ent.end.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { end: { x: Number(e.target.value), y: ent.end.y } }, store))} /></div>
-                            <div className="prop-row"><span className="prop-label">End Y</span><input type="number" step="0.1" className="input-field" value={ent.end.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { end: { x: ent.end.x, y: Number(e.target.value) } }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Start X</span><input type="number" step="0.001" className="input-field" value={ent.start.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { start: { x: Number(e.target.value), y: ent.start.y } }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Start Y</span><input type="number" step="0.001" className="input-field" value={ent.start.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { start: { x: ent.start.x, y: Number(e.target.value) } }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">End X</span><input type="number" step="0.001" className="input-field" value={ent.end.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { end: { x: Number(e.target.value), y: ent.end.y } }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">End Y</span><input type="number" step="0.001" className="input-field" value={ent.end.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { end: { x: ent.end.x, y: Number(e.target.value) } }, store))} /></div>
                           </>
                         )}
                       </div>
@@ -255,7 +258,7 @@ export const AppLayout: React.FC = () => {
               </>
             )}
 
-            {activeTab === 'layer' && (
+            {activeTab === 'layers' && (
               <>
                 <h3 className="panel-section-title">Layers</h3>
                 {Object.values(document.layers).map(layer => (
@@ -270,16 +273,8 @@ export const AppLayout: React.FC = () => {
               </>
             )}
 
-            {activeTab === 'check' && (
+            {activeTab === 'checks' && (
               <>
-                {diagnostics && (diagnostics.unsupportedEntityCount > 0 || diagnostics.openEdges > 0) && (
-                   <div style={{color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '10px', borderRadius: 4, marginBottom: 16}}>
-                     <h4 style={{margin: '0 0 8px 0', fontSize: 13}}><ShieldCheck size={14} style={{verticalAlign: 'middle', marginRight: 4}}/> Diagnostics Warnings</h4>
-                     {diagnostics.unsupportedEntityCount > 0 && <div style={{fontSize: 12}}>Unsupported entities skipped: {diagnostics.unsupportedEntityCount}</div>}
-                     {diagnostics.openEdges > 0 && <div style={{fontSize: 12}}>Open edges detected: {diagnostics.openEdges}</div>}
-                     {diagnostics.errors.map((err, i) => <div key={i} style={{fontSize: 12}}>{err}</div>)}
-                   </div>
-                )}
                 <h3 className="panel-section-title">Opening Ratio</h3>
                 <div className="prop-group">
                   <div className="prop-row"><span className="prop-label">Total Opening Area</span><span style={{color: 'var(--accent-color)', fontWeight: 'bold'}}>{totalArea ? totalArea.toFixed(3) : '0.000'} mm²</span></div>
@@ -291,6 +286,61 @@ export const AppLayout: React.FC = () => {
                    if(workerRef.current) setTotalArea(await workerRef.current.calculateTotalArea(Object.values(document.entities)));
                 }} style={{marginTop: 12}}>Recalculate Area</button>
               </>
+            )}
+
+            {activeTab === 'loadinfo' && (
+              <div className="load-info-panel">
+                <h3 className="panel-section-title">Import / Load Info</h3>
+                {!diagnostics ? (
+                  <div style={{color: '#888', fontSize: 13, padding: 10, textAlign: 'center', border: '1px dashed var(--border-color)', borderRadius: 4}}>
+                    No external file loaded yet.
+                  </div>
+                ) : (
+                  <div className="diagnostics-summary">
+                    <div className="prop-group">
+                      <p className="group-label">GEOMETRY STATUS</p>
+                      <div className="info-row">
+                        <span className="info-label">Open Edges</span>
+                        <span style={{color: diagnostics.openEdges > 0 ? '#f87171' : '#4ade80', fontWeight: 'bold'}}>
+                          {diagnostics.openEdges}
+                        </span>
+                      </div>
+                      <div className="info-row">
+                        <span className="info-label">Invalid Figures</span>
+                        <span>{diagnostics.invalidGeometries || 0}</span>
+                      </div>
+                    </div>
+
+                    <div className="prop-group">
+                      <p className="group-label">ENTITY STATISTICS</p>
+                      <div className="info-row">
+                        <span className="info-label">Total Entities</span>
+                        <span>{Object.keys(document.entities).length}</span>
+                      </div>
+                      <div className="info-row">
+                        <span className="info-label">Unsupported (Skipped)</span>
+                        <span style={{color: diagnostics.unsupportedEntityCount > 0 ? '#fbbf24' : 'inherit'}}>
+                          {diagnostics.unsupportedEntityCount}
+                        </span>
+                      </div>
+                    </div>
+
+                    {diagnostics.warnings?.length > 0 && (
+                      <div className="diagnostics-log warning" style={{marginTop: 12}}>
+                        <p style={{fontWeight: 'bold', fontSize: 11, marginBottom: 4, color: '#fbbf24'}}>WARNINGS</p>
+                        {diagnostics.warnings.map((w, i) => <div key={i} className="log-entry" style={{fontSize: 11, color: '#aaa', marginBottom: 2}}>• {w}</div>)}
+                      </div>
+                    )}
+
+                    {diagnostics.errors?.length > 0 && (
+                      <div className="diagnostics-log error" style={{marginTop: 12}}>
+                        <p style={{fontWeight: 'bold', fontSize: 11, marginBottom: 4, color: '#f87171'}}>ERRORS</p>
+                        {diagnostics.errors.map((e, i) => <div key={i} className="log-entry" style={{fontSize: 11, color: '#aaa', marginBottom: 2}}>• {e}</div>)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </aside>

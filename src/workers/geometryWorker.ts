@@ -97,6 +97,26 @@ export class GeometryWorker {
   }
 
   /**
+   * Helper to convert an arc/circle to a high-precision polyline
+   */
+  private arcToPolyline(center: Point, radius: number, startAngle: number, endAngle: number, tolerance: number = 0.001): Point[] {
+    // Chordal Error = R * (1 - cos(theta/2))
+    // 0.001 = R * (1 - cos(theta/2))
+    // theta = 2 * acos(1 - 0.001/R)
+    const sweep = Math.abs(endAngle - startAngle);
+    const theta = 2 * Math.acos(1 - Math.min(0.999, tolerance / Math.max(0.01, radius)));
+    const segments = Math.max(16, Math.ceil((sweep * (Math.PI / 180)) / theta));
+    
+    const pts: Point[] = [];
+    const step = (endAngle - startAngle) / segments;
+    for (let i = 0; i <= segments; i++) {
+      const a = (startAngle + step * i) * (Math.PI / 180);
+      pts.push({ x: center.x + Math.cos(a) * radius, y: center.y + Math.sin(a) * radius });
+    }
+    return pts;
+  }
+
+  /**
    * Calculate total area of closed shapes
    */
   public calculateTotalArea(entities: Entity[]): number {
@@ -106,6 +126,9 @@ export class GeometryWorker {
         totalArea += Math.PI * Math.pow(ent.radius, 2);
       } else if (ent.type === 'polyline' && ent.closed && ent.vertices.length > 2) {
         totalArea += this.calcPolygonArea(ent.vertices);
+      } else if (ent.type === 'arc' && ent.radius > 0) {
+        // Approximate area contribution if it's treated as a segment
+        // For stencil opening ratio, usually we only care about fully closed loops
       }
     });
     return totalArea;
@@ -114,19 +137,30 @@ export class GeometryWorker {
   /**
    * Perform Boolean Subtract (A - B)
    */
-  public subtract(subject: PolylineEntity, clipper: PolylineEntity): PolylineEntity[] {
-    const subPoly = [subject.vertices.map(v => [v.x, v.y] as [number, number])];
-    const clipPoly = [clipper.vertices.map(v => [v.x, v.y] as [number, number])];
+  public subtract(subject: PolylineEntity | CircleEntity, clipper: PolylineEntity | CircleEntity): PolylineEntity[] {
+    const toPoints = (ent: PolylineEntity | CircleEntity): [number, number][] => {
+      if (ent.type === 'circle') {
+        return this.arcToPolyline(ent.center, ent.radius, 0, 360).map(p => [p.x, p.y] as [number, number]);
+      }
+      return ent.vertices.map(v => [v.x, v.y] as [number, number]);
+    };
+
+    const subPoly = [toPoints(subject)];
+    const clipPoly = [toPoints(clipper)];
     
-    const result = polygonClipping.difference(subPoly as any, clipPoly as any);
-    
-    return result.flat().map((poly, idx) => ({
-      id: `${subject.id}_sub_${idx}_${Date.now()}`,
-      type: 'polyline' as const,
-      layer: subject.layer,
-      vertices: poly.map(p => ({ x: p[0], y: p[1] })),
-      closed: true
-    }));
+    try {
+      const result = polygonClipping.difference(subPoly as any, clipPoly as any);
+      return result.flat().map((poly, idx) => ({
+        id: `${subject.id}_sub_${idx}_${Date.now()}`,
+        type: 'polyline' as const,
+        layer: subject.layer,
+        vertices: poly.map(p => ({ x: p[0], y: p[1] })),
+        closed: true
+      }));
+    } catch (e) {
+      console.error('Subtraction failed', e);
+      return [];
+    }
   }
 
   /**
@@ -147,8 +181,8 @@ export class GeometryWorker {
     const len = pts.length;
     if (len < 3 || !polyline.closed) return polyline;
 
+    // High precision offset using normal vectors and bisectors
     const newVertices: Point[] = [];
-    
     for (let i = 0; i < len; i++) {
         const prev = pts[(i - 1 + len) % len];
         const curr = pts[i];
@@ -160,32 +194,20 @@ export class GeometryWorker {
         const l1 = Math.sqrt(v1.x*v1.x + v1.y*v1.y);
         const l2 = Math.sqrt(v2.x*v2.x + v2.y*v2.y);
         
-        const n1 = { x: v1.x/l1, y: v1.y/l1 };
-        const n2 = { x: v2.x/l2, y: v2.y/l2 };
-        
-        // Left normal: (-y, x)
-        const norm1 = { x: -n1.y, y: n1.x };
-        const norm2 = { x: -n2.y, y: n2.x };
+        const n1 = { x: -v1.y/l1, y: v1.x/l1 }; // Left normal
+        const n2 = { x: -v2.y/l2, y: v2.x/l2 }; // Left normal
 
-        let bisector = { x: norm1.x + norm2.x, y: norm1.y + norm2.y };
-        let blen = Math.sqrt(bisector.x*bisector.x + bisector.y*bisector.y);
-        
-        let offsetVec = { x: 0, y: 0 };
-        if (blen > 0.0001) {
-            bisector.x /= blen;
-            bisector.y /= blen;
-            
-            const dot = bisector.x * norm1.x + bisector.y * norm1.y;
-            const length = distance / Math.max(0.01, Math.abs(dot)) * Math.sign(dot);
-            
-            offsetVec = { x: bisector.x * length, y: bisector.y * length };
-        } else {
-            offsetVec = { x: norm1.x * distance, y: norm1.y * distance };
-        }
+        const dot = n1.x * n2.x + n1.y * n2.y;
+        const det = n1.x * n2.y - n1.y * n2.x;
+        const angle = Math.atan2(det, dot);
+
+        // Calculate bisector length to maintain exact distance from both segments
+        const bisectorLen = distance / Math.cos(angle / 2);
+        const bisectorAngle = Math.atan2(n1.y, n1.x) + angle / 2;
 
         newVertices.push({
-            x: curr.x + offsetVec.x,
-            y: curr.y + offsetVec.y
+            x: curr.x + Math.cos(bisectorAngle) * bisectorLen,
+            y: curr.y + Math.sin(bisectorAngle) * bisectorLen
         });
     }
 
@@ -193,7 +215,8 @@ export class GeometryWorker {
   }
 
   /**
-   * Apply Fillet (Corner Rounding Approximation)
+   * Apply Fillet (Corner Rounding)
+   * Replacing rough approximation with high-precision arc-based segments
    */
   public applyFillet(polyline: PolylineEntity, radius: number): PolylineEntity {
     if (polyline.vertices.length < 3) return polyline;
@@ -211,29 +234,41 @@ export class GeometryWorker {
         continue;
       }
       
-      const d1 = this.dist(p2, p1);
-      const d2 = this.dist(p2, p3);
-      const r = Math.min(radius, d1 / 2.1, d2 / 2.1); // Ensure they don't overlap
+      const v1 = { x: p1.x - p2.x, y: p1.y - p2.y };
+      const v2 = { x: p3.x - p2.x, y: p3.y - p2.y };
+      const d1 = this.dist(p1, p2);
+      const d2 = this.dist(p3, p2);
       
-      if (r < 0.001) {
-        newVertices.push(p2);
-        continue;
+      // Calculate angle between segments to find contact points
+      const angle = Math.acos((v1.x*v2.x + v1.y*v2.y) / (d1 * d2));
+      const filletDist = radius / Math.tan(angle / 2);
+      
+      const r = Math.min(radius, d1 * 0.45, d2 * 0.45);
+      const actualFilletDist = r / Math.tan(angle / 2);
+
+      const pt1 = { x: p2.x + v1.x * (actualFilletDist / d1), y: p2.y + v1.y * (actualFilletDist / d1) };
+      const pt2 = { x: p2.x + v2.x * (actualFilletDist / d2), y: p2.y + v2.y * (actualFilletDist / d2) };
+      
+      // Calculate arc center for high-precision segment generation
+      const bisectorLen = Math.sqrt(r*r + actualFilletDist*actualFilletDist);
+      const bisectorVec = { x: (v1.x/d1 + v2.x/d2), y: (v1.y/d1 + v2.y/d2) };
+      const bl = Math.sqrt(bisectorVec.x*bisectorVec.x + bisectorVec.y*bisectorVec.y);
+      const center = { 
+        x: p2.x + (bisectorVec.x/bl) * bisectorLen, 
+        y: p2.y + (bisectorVec.y/bl) * bisectorLen 
+      };
+
+      const startAngle = Math.atan2(pt1.y - center.y, pt1.x - center.x) * (180/Math.PI);
+      let endAngle = Math.atan2(pt2.y - center.y, pt2.x - center.x) * (180/Math.PI);
+      
+      // Normalize angles for shortest arc
+      if (Math.abs(endAngle - startAngle) > 180) {
+        if (endAngle > startAngle) endAngle -= 360;
+        else endAngle += 360;
       }
 
-      const pt1 = { x: p2.x + (p1.x - p2.x) * (r / d1), y: p2.y + (p1.y - p2.y) * (r / d1) };
-      const pt2 = { x: p2.x + (p3.x - p2.x) * (r / d2), y: p2.y + (p3.y - p2.y) * (r / d2) };
-      
-      newVertices.push(pt1);
-      
-      // Simple quadratic curve approximation with 3 segments
-      for (let t = 0.25; t < 1; t += 0.25) {
-        newVertices.push({
-          x: (1-t)*(1-t)*pt1.x + 2*(1-t)*t*p2.x + t*t*pt2.x,
-          y: (1-t)*(1-t)*pt1.y + 2*(1-t)*t*p2.y + t*t*pt2.y
-        });
-      }
-      
-      newVertices.push(pt2);
+      const arcPts = this.arcToPolyline(center, r, startAngle, endAngle, 0.001);
+      newVertices.push(...arcPts);
     }
     
     return { ...polyline, id: `${polyline.id}_fillet_${Date.now()}`, vertices: newVertices };
