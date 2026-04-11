@@ -8,11 +8,15 @@ export interface Command {
 
 export class AddEntityCommand implements Command {
   label = 'Add Entity';
-  constructor(
-    private entityId: string,
-    private entityData: Entity,
-    private store: any
-  ) {}
+  private entityId: string;
+  private entityData: Entity;
+  private store: any;
+
+  constructor(entityId: string, entityData: Entity, store: any) {
+    this.entityId = entityId;
+    this.entityData = entityData;
+    this.store = store;
+  }
 
   execute() {
     this.store.addEntity(this.entityData);
@@ -26,11 +30,12 @@ export class AddEntityCommand implements Command {
 export class RemoveEntityCommand implements Command {
   label = 'Remove Entity';
   private previousData: Entity | undefined;
+  private entityId: string;
+  private store: any;
 
-  constructor(
-    private entityId: string,
-    private store: any
-  ) {
+  constructor(entityId: string, store: any) {
+    this.entityId = entityId;
+    this.store = store;
     this.previousData = this.store.document.entities[entityId];
   }
 
@@ -48,12 +53,14 @@ export class RemoveEntityCommand implements Command {
 export class UpdateEntityCommand implements Command {
   label = 'Update Entity';
   private previousData: Partial<Entity>;
+  private entityId: string;
+  private changes: Partial<Entity>;
+  private store: any;
 
-  constructor(
-    private entityId: string,
-    private changes: Partial<Entity>,
-    private store: any
-  ) {
+  constructor(entityId: string, changes: Partial<Entity>, store: any) {
+    this.entityId = entityId;
+    this.changes = changes;
+    this.store = store;
     const existing = this.store.document.entities[entityId];
     this.previousData = existing ? { ...existing } : {};
   }
@@ -68,10 +75,13 @@ export class UpdateEntityCommand implements Command {
 }
 
 export class CompositeCommand implements Command {
-  constructor(
-    public label: string,
-    private commands: Command[]
-  ) {}
+  public label: string;
+  private commands: Command[];
+
+  constructor(label: string, commands: Command[]) {
+    this.label = label;
+    this.commands = commands;
+  }
 
   execute() {
     this.commands.forEach(c => c.execute());

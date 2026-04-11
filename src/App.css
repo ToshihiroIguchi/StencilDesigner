@@ -263,6 +263,34 @@ body {
   font-size: 12px;
 }
 
+.warn.divider-h {
+  height: 1px;
+  background: var(--border-color);
+  margin: 12px 0;
+}
+
+.measurement-overlay {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  background: rgba(0, 0, 0, 0.8);
+  border: 1px solid var(--accent-color);
+  padding: 12px;
+  border-radius: 6px;
+  color: white;
+  min-width: 150px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  pointer-events: auto;
+  z-index: 100;
+}
+
+.divider-v {
+  width: 1px;
+  height: 20px;
+  background: var(--border-color);
+  margin: 0 8px;
+}
+
 hr.divider {
   border: none;
   height: 1px;

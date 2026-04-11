@@ -1,4 +1,4 @@
-import React from 'react';
+import './App.css';
 import { AppLayout } from './ui/AppLayout';
 
 function App() {

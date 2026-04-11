@@ -17,6 +17,8 @@ export const Canvas: React.FC = () => {
   const itemsRef = useRef<Map<string, paper.Item>>(new Map());
   const projectInitialized = useRef(false);
   const toolRef = useRef<paper.Tool | null>(null);
+  const measureStartPoint = useRef<paper.Point | null>(null);
+  const measureLine = useRef<paper.Path.Line | null>(null);
 
   const getSnapOptions = () => ({
     gridSnap,
@@ -36,40 +38,42 @@ export const Canvas: React.FC = () => {
     tool.onMouseMove = (event: paper.ToolEvent) => {
       const snap = findSnapPoint(event.point, getSnapOptions());
       setCursorCoords({ x: snap ? snap.point.x : event.point.x, y: snap ? snap.point.y : event.point.y });
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        const state = useAppStore.getState();
-        if (state.selectedEntityIds.size > 0) {
-          deleteSelected((count) => {
-            const selectedEnts = Array.from(state.selectedEntityIds).map(id => state.document.entities[id]);
-            const hasProtected = selectedEnts.some(ent => ent?.isProtected);
-            if (hasProtected) return confirm('Delete protected elements?');
-            if (count > 20) return confirm(`Delete ${count} elements?`);
-            return true;
-          });
+      
+      const toolType = useAppStore.getState().activeTool;
+      if (toolType === 'measure' && measureStartPoint.current) {
+        if (!measureLine.current) {
+          measureLine.current = new paper.Path.Line(measureStartPoint.current, event.point);
+          measureLine.current.strokeColor = new paper.Color('#3b82f6');
+          measureLine.current.dashArray = [4, 4];
+        } else {
+          measureLine.current.segments[1].point = event.point;
         }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setCursorCoords, undo, redo, gridSnap, gridSize, objectSnap, deleteSelected]);
 
-  // Handle Tool Operations
-  useEffect(() => {
-    if (!toolRef.current) return;
-    const tool = toolRef.current;
     let tempItem: paper.Item | null = null;
     let startPoint: paper.Point | null = null;
 
     tool.onMouseDown = (event: paper.ToolEvent) => {
       const toolType = useAppStore.getState().activeTool;
       const snap = findSnapPoint(event.point, getSnapOptions());
-      startPoint = snap ? new paper.Point(snap.point.x, snap.point.y) : event.point;
+      const point = snap ? new paper.Point(snap.point.x, snap.point.y) : event.point;
+      startPoint = point;
 
+      if (toolType === 'measure') {
+        if (!measureStartPoint.current) {
+          measureStartPoint.current = point;
+        } else {
+          const dist = measureStartPoint.current.getDistance(point);
+          const dx = Math.abs(measureStartPoint.current.x - point.x);
+          const dy = Math.abs(measureStartPoint.current.y - point.y);
+          window.dispatchEvent(new CustomEvent('app-measurement', { detail: { dist, dx, dy } }));
+          measureStartPoint.current = null;
+          if (measureLine.current) { measureLine.current.remove(); measureLine.current = null; }
+        }
+        return;
+      }
+      
       if (toolType === 'select') {
         const hitResult = paper.project.hitTest(event.point, { segments: true, stroke: true, fill: true, tolerance: 5 });
         if (hitResult && hitResult.item?.data?.id) { selectEntity(hitResult.item.data.id, event.modifiers.shift); }
@@ -77,10 +81,11 @@ export const Canvas: React.FC = () => {
         return;
       }
 
-      if (['line', 'box', 'circle'].includes(toolType)) {
-        if (toolType === 'line') tempItem = new paper.Path.Line(startPoint, startPoint);
-        else if (toolType === 'box') tempItem = new paper.Path.Rectangle(startPoint, new paper.Size(0, 0));
-        else if (toolType === 'circle') tempItem = new paper.Path.Circle(startPoint, 0);
+      if (['line', 'box', 'circle', 'arc'].includes(toolType)) {
+        if (toolType === 'line') tempItem = new paper.Path.Line(point, point);
+        else if (toolType === 'box') tempItem = new paper.Path.Rectangle(point, new paper.Size(0, 0));
+        else if (toolType === 'circle') tempItem = new paper.Path.Circle(point, 0);
+        else if (toolType === 'arc') tempItem = new paper.Path.Arc({ center: point, radius: 0.1, startAngle: 0, endAngle: 180 });
         if (tempItem) { tempItem.strokeColor = new paper.Color('#00ff00'); tempItem.strokeWidth = 1; }
       }
     };
@@ -97,8 +102,12 @@ export const Canvas: React.FC = () => {
         tempItem.remove(); tempItem = new paper.Path.Rectangle(rect);
         tempItem.strokeColor = new paper.Color('#00ff00');
       } else if (toolType === 'circle') {
-        const radius = startPoint.getDistance(currentPoint);
+        const radius = Math.max(0.1, startPoint.getDistance(currentPoint));
         tempItem.remove(); tempItem = new paper.Path.Circle(startPoint, radius);
+        tempItem.strokeColor = new paper.Color('#00ff00');
+      } else if (toolType === 'arc') {
+        const radius = Math.max(0.1, startPoint.getDistance(currentPoint));
+        tempItem.remove(); tempItem = new paper.Path.Arc({ center: startPoint, radius, startAngle: 0, endAngle: 180 });
         tempItem.strokeColor = new paper.Color('#00ff00');
       }
     };
@@ -117,11 +126,22 @@ export const Canvas: React.FC = () => {
       } else if (toolType === 'circle') {
         const radius = startPoint.getDistance(endPoint);
         if (radius > 0.1) newEntity = { id: `circle_${Date.now()}`, type: 'circle', layer: '0', center: { x: startPoint.x, y: startPoint.y }, radius };
+      } else if (toolType === 'arc') {
+        const radius = startPoint.getDistance(endPoint);
+        if (radius > 0.1) newEntity = { id: `arc_${Date.now()}`, type: 'arc', layer: '0', center: { x: startPoint.x, y: startPoint.y }, radius, startAngle: 0, endAngle: 180 };
       }
       if (newEntity) executeCommand(new AddEntityCommand(newEntity.id, newEntity, store));
       tempItem.remove(); tempItem = null; startPoint = null;
     };
-  }, [activeTool, executeCommand, selectEntity, clearSelection, store, gridSnap, gridSize, objectSnap]);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
+      if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelected(); }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeTool, setCursorCoords, undo, redo, gridSnap, gridSize, objectSnap, deleteSelected, clearSelection, selectEntity, executeCommand, store]);
 
   // Sync Data -> View
   useEffect(() => {
@@ -138,14 +158,8 @@ export const Canvas: React.FC = () => {
       if (!item) {
         if (entity.type === 'line') item = new paper.Path.Line([entity.start.x, entity.start.y], [entity.end.x, entity.end.y]);
         else if (entity.type === 'circle') item = new paper.Path.Circle([entity.center.x, entity.center.y], entity.radius);
+        else if (entity.type === 'arc') item = new paper.Path.Arc({ center: [entity.center.x, entity.center.y], radius: entity.radius, startAngle: entity.startAngle, endAngle: entity.endAngle });
         else if (entity.type === 'polyline') item = new paper.Path({ segments: entity.vertices.map(v => [v.x, v.y]), closed: entity.closed });
-        else if (entity.type === 'text') {
-           item = new paper.PointText([entity.insertionPoint.x, entity.insertionPoint.y]);
-           (item as paper.PointText).content = entity.content;
-           (item as paper.PointText).fontSize = entity.height;
-           (item as paper.PointText).fillColor = new paper.Color('#ffffff');
-           if (entity.rotation) item.rotate(entity.rotation);
-        }
         if (item) { item.data = { id }; itemsRef.current.set(id, item); }
       }
       if (item) {

@@ -1,12 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../app/store';
 import type { ToolType } from '../app/store';
-import { MousePointer2, Spline, Square, Circle, FileUp, Save, Search, Settings, FileDown, Undo2, Redo2, Layers, ShieldCheck, Info, FilePlus, Eye, EyeOff, Lock, Unlock, CheckCircle2, Link, Magnet, Copy, Trash2 } from 'lucide-react';
+import { MousePointer2, Spline, Square, Circle, CircleDashed, FileUp, Save, Settings, FileDown, Undo2, Redo2, Layers, ShieldCheck, Info, FilePlus, Eye, EyeOff, Lock, Unlock, Magnet, Copy, Trash2, Scissors, MoveHorizontal, Ruler, CornerUpLeft } from 'lucide-react';
 import * as Comlink from 'comlink';
 import type { GeometryWorker } from '../workers/geometryWorker';
 import { Canvas } from './Canvas';
-import { UpdateEntityCommand, CompositeCommand, AddEntityCommand, RemoveEntityCommand } from '../commands';
-import { exportToDxf } from '../import-export/exporter';
+import { AddEntityCommand, RemoveEntityCommand, UpdateEntityCommand, CompositeCommand } from '../commands';
+import { exportToDxf, exportToSvg } from '../import-export/exporter';
 import { saveProjectFile } from '../persistence';
 import { autosaveProject } from '../persistence/autosave';
 import '../App.css';
@@ -16,7 +16,8 @@ const TOOLS: { id: ToolType; icon: React.ReactNode; label: string }[] = [
   { id: 'line', icon: <Spline size={20} />, label: 'Line' },
   { id: 'box', icon: <Square size={20} />, label: 'Box' },
   { id: 'circle', icon: <Circle size={20} />, label: 'Circle' },
-  { id: 'measure', icon: <Search size={20} />, label: 'Measure' },
+  { id: 'arc', icon: <CircleDashed size={20} />, label: 'Arc' },
+  { id: 'measure', icon: <Ruler size={20} />, label: 'Measure' },
 ];
 
 export const AppLayout: React.FC = () => {
@@ -29,16 +30,21 @@ export const AppLayout: React.FC = () => {
   } = store;
   
   const [activeTab, setActiveTab] = useState<'info' | 'layer' | 'check'>('info');
+  const [measurement, setMeasurement] = useState<{ dist: number, dx: number, dy: number } | null>(null);
   const [arraySettings, setArraySettings] = useState({ countX: 2, countY: 1, pitchX: 10, pitchY: 10 });
+  const [offsetValue, setOffsetValue] = useState(0.1);
+  const [filletValue, setFilletValue] = useState(1.0);
+  const [totalArea, setTotalArea] = useState<number | null>(null);
+  const [frameArea, setFrameArea] = useState(10000);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const workerRef = useRef<Comlink.Remote<GeometryWorker>>();
+  const workerRef = useRef<Comlink.Remote<GeometryWorker> | null>(null);
 
   useEffect(() => {
     const initWorker = async () => {
       const worker = new Worker(new URL('../workers/geometryWorker.ts', import.meta.url), { type: 'module' });
       const WorkerClass = Comlink.wrap<any>(worker);
-      workerRef.current = await new WorkerClass();
+      workerRef.current = await new (WorkerClass as any)();
     };
     initWorker();
   }, []);
@@ -47,6 +53,17 @@ export const AppLayout: React.FC = () => {
     const timer = setTimeout(() => autosaveProject(document), 2000);
     return () => clearTimeout(timer);
   }, [document]);
+
+  // Handle cross-component measurement communication via custom event or similar
+  // For simplicity, we'll just listen for a store update if we added measurement to store
+  // But let's just use window event for now
+  useEffect(() => {
+    const handleMeasure = (e: any) => setMeasurement(e.detail);
+    window.addEventListener('app-measurement', handleMeasure);
+    return () => window.removeEventListener('app-measurement', handleMeasure);
+  }, []);
+
+  const selectedEntities = Array.from(selectedEntityIds).map(id => document.entities[id]).filter(Boolean);
 
   const handleOpenDxf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -57,148 +74,182 @@ export const AppLayout: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const selectedEntities = Array.from(selectedEntityIds).map(id => document.entities[id]).filter(Boolean);
-
-  const handleChainSelected = async () => {
-    if (selectedEntities.length < 2 || !workerRef.current) return;
-    try {
-      const chains = await workerRef.current.chainEntities(selectedEntities);
-      if (chains.length > 0) {
-        const commands = [
-          ...selectedEntities.map(ent => new RemoveEntityCommand(ent.id, store)),
-          ...chains.map(ch => new AddEntityCommand(ch.id, ch, store))
-        ];
-        executeCommand(new CompositeCommand('Chain Entities', commands));
-      }
-    } catch (err) {
-      console.error('Chaining failed', err);
-    }
-  };
-
   const handleArrayCopy = async () => {
     if (selectedEntities.length === 0 || !workerRef.current) return;
-    try {
-      const newEntities = await workerRef.current.generateArray(
-        selectedEntities, 
-        arraySettings.countX, arraySettings.countY, 
-        arraySettings.pitchX, arraySettings.pitchY
-      );
-      if (newEntities.length > 0) {
-        const commands = newEntities.map(ent => new AddEntityCommand(ent.id, ent, store));
-        executeCommand(new CompositeCommand('Array Copy', commands));
-      }
-    } catch (err) {
-      console.error('Array Copy failed', err);
+    const newEntities = await workerRef.current.generateArray(
+      selectedEntities, arraySettings.countX, arraySettings.countY, arraySettings.pitchX, arraySettings.pitchY
+    );
+    if (newEntities.length > 0) {
+      executeCommand(new CompositeCommand('Array Copy', newEntities.map(ent => new AddEntityCommand(ent.id, ent, store))));
     }
   };
 
-  const handleDeleteSelected = () => {
-    deleteSelected((count) => {
-      const protectedEntities = selectedEntities.filter(e => e.isProtected);
-      if (protectedEntities.length > 0) {
-        return confirm(`Warning: ${protectedEntities.length} protected entities. Delete anyway?`);
-      }
-      if (count > 20) return confirm(`Delete ${count} entities?`);
-      return true;
-    });
+  const handleOffset = async () => {
+    if (selectedEntities.length === 0 || !workerRef.current) return;
+    const commands: any[] = [];
+    for (const ent of selectedEntities) {
+      const result = await workerRef.current.offset(ent, offsetValue);
+      if (result) commands.push(new AddEntityCommand(result.id, result, store));
+    }
+    if (commands.length > 0) executeCommand(new CompositeCommand('Offset', commands));
   };
 
-  const handleDownloadDxf = () => {
-    const dxfContent = exportToDxf(document);
-    const blob = new Blob([dxfContent], { type: 'application/dxf' });
-    const url = URL.createObjectURL(blob);
-    const a = window.document.createElement('a');
-    a.href = url; a.download = 'stencil_design.dxf'; a.click();
-    URL.revokeObjectURL(url);
+  const handleFillet = async () => {
+    if (selectedEntities.length === 0 || !workerRef.current) return;
+    const commands: any[] = [];
+    for (const ent of selectedEntities) {
+      if (ent.type === 'polyline') {
+        const result = await workerRef.current.applyFillet(ent, filletValue);
+        if (result) {
+          commands.push(new RemoveEntityCommand(ent.id, store));
+          commands.push(new AddEntityCommand(result.id, result, store));
+        }
+      }
+    }
+    if (commands.length > 0) executeCommand(new CompositeCommand('Fillet', commands));
+  };
+
+  const handleSubtract = async () => {
+    if (selectedEntities.length !== 2 || !workerRef.current) return;
+    const [sub, clip] = selectedEntities;
+    if (sub.type !== 'polyline' || clip.type !== 'polyline') return;
+    const results = await workerRef.current.subtract(sub, clip);
+    if (results.length > 0) {
+      executeCommand(new CompositeCommand('Subtract Shapes', [
+         new RemoveEntityCommand(sub.id, store),
+         ...results.map(r => new AddEntityCommand(r.id, r, store))
+      ]));
+    }
   };
 
   return (
     <div className="app-container">
       <header className="app-header">
         <h1 className="header-title">StencilDesigner</h1>
-        
         <div className="header-actions">
-          <button className="btn" onClick={() => setGridSettings({ gridSnap: !gridSnap })} title="Grid Snap" style={{color: gridSnap ? 'var(--accent-color)' : 'inherit'}}>
-            <Magnet size={16} />
-          </button>
-          <input type="number" step="0.1" className="input-field" value={gridSize} onChange={(e) => setGridSettings({ gridSize: Number(e.target.value) })} style={{width: 50, padding: '2px 4px'}} title="Grid Size" />
-          
-          <div style={{ width: '1px', height: '20px', background: 'var(--border-color)', margin: '0 4px' }} />
-          
-          <button className="btn" onClick={() => { if(confirm('New project?')) loadDocument({version:1, entities:{}, layers:{'0':{name:'0',visible:true,locked:false}}}) }} title="New Project"><FilePlus size={16} /></button>
-          <button className="btn" onClick={() => undo()} disabled={undoStack.length === 0} title="Undo (Ctrl+Z)"><Undo2 size={16} /></button>
-          <button className="btn" onClick={() => redo()} disabled={redoStack.length === 0} title="Redo (Ctrl+Y)"><Redo2 size={16} /></button>
-          <button className="btn" onClick={handleDeleteSelected} disabled={selectedEntityIds.size === 0} title="Delete Selection"><Trash2 size={16} /></button>
-          
-          <div style={{ width: '1px', height: '20px', background: 'var(--border-color)', margin: '0 4px' }} />
-          
+          <button className="btn" onClick={() => setGridSettings({ gridSnap: !gridSnap })} title="Grid Snap" style={{color: gridSnap ? 'var(--accent-color)' : 'inherit'}}><Magnet size={16} /></button>
+          <input type="number" step="0.1" className="input-field" value={gridSize} onChange={(e) => setGridSettings({ gridSize: Number(e.target.value) })} style={{width: 50}} />
+          <div className="divider-v" />
+          <button className="btn" onClick={() => { if(confirm('New project?')) loadDocument({version:1, entities:{}, layers:{'0':{name:'0',visible:true,locked:false}}}) }}><FilePlus size={16} /></button>
+          <button className="btn" onClick={() => undo()} disabled={undoStack.length === 0}><Undo2 size={16} /></button>
+          <button className="btn" onClick={() => redo()} disabled={redoStack.length === 0}><Redo2 size={16} /></button>
+          <button className="btn" onClick={() => deleteSelected()} disabled={selectedEntityIds.size === 0}><Trash2 size={16} /></button>
+          <div className="divider-v" />
           <input type="file" accept=".dxf" ref={fileInputRef} onChange={handleOpenDxf} style={{ display: 'none' }} />
-          <button className="btn" onClick={() => fileInputRef.current?.click()} title="Open DXF"><FileUp size={16} /> Open</button>
-          <button className="btn" onClick={() => saveProjectFile(document)} title="Save Project (.sdjson)"><Save size={16} /> Save</button>
-          <button className="btn primary" onClick={handleDownloadDxf} title="Export DXF"><FileDown size={16} /> Export</button>
+          <button className="btn" onClick={() => fileInputRef.current?.click()}><FileUp size={16} /> Open</button>
+          <button className="btn" onClick={() => saveProjectFile(document)}><Save size={16} /> Save</button>
+          <button className="btn primary" onClick={() => {
+             const dxf = exportToDxf(document);
+             const blob = new Blob([dxf], {type:'application/dxf'});
+             const url = URL.createObjectURL(blob);
+             const a = window.document.createElement('a'); a.href = url; a.download = 'export.dxf'; a.click();
+          }}><FileDown size={16} /> DXF</button>
+          <button className="btn primary" onClick={() => {
+             const svg = exportToSvg(document);
+             const blob = new Blob([svg], {type:'image/svg+xml'});
+             const url = URL.createObjectURL(blob);
+             const a = window.document.createElement('a'); a.href = url; a.download = 'export.svg'; a.click();
+          }}><FileDown size={16} /> SVG</button>
         </div>
       </header>
 
       <div className="main-wrapper">
         <aside className="toolbar">
           {TOOLS.map((t) => (
-            <button key={t.id} onClick={() => setActiveTool(t.id)} title={t.label} className={`tool-btn ${activeTool === t.id ? 'active' : ''}`}>
-              {t.icon}
-            </button>
+            <button key={t.id} onClick={() => setActiveTool(t.id)} title={t.label} className={`tool-btn ${activeTool === t.id ? 'active' : ''}`}>{t.icon}</button>
           ))}
           <div className="toolbar-spacer" />
-          <button className="tool-btn" title="Settings"><Settings size={20} /></button>
+          <button className="tool-btn"><Settings size={20} /></button>
         </aside>
 
         <main className="canvas-area">
           <Canvas />
           <div className="coords-overlay">X: {cursorCoords.x.toFixed(3)}, Y: {cursorCoords.y.toFixed(3)}</div>
+          {measurement && (
+            <div className="measurement-overlay">
+              <div style={{fontWeight:'bold', fontSize:12, marginBottom:4}}>Measurement</div>
+              <div className="info-row"><span>Distance</span><span>{measurement.dist.toFixed(4)} mm</span></div>
+              <div className="info-row"><span>dX</span><span>{measurement.dx.toFixed(4)} mm</span></div>
+              <div className="info-row"><span>dY</span><span>{measurement.dy.toFixed(4)} mm</span></div>
+              <button className="btn" style={{marginTop:8, width:'100%', padding:'2px'}} onClick={() => setMeasurement(null)}>Clear</button>
+            </div>
+          )}
         </main>
 
         <aside className="right-panel">
           <div className="panel-tabs">
-            <button className={`tab ${activeTab === 'info' ? 'active' : ''}`} onClick={() => setActiveTab('info')} title="Info"><Info size={14} style={{marginRight:4}}/>Info</button>
-            <button className={`tab ${activeTab === 'layer' ? 'active' : ''}`} onClick={() => setActiveTab('layer')} title="Layers"><Layers size={14} style={{marginRight:4}}/>Layer</button>
-            <button className={`tab ${activeTab === 'check' ? 'active' : ''}`} onClick={() => setActiveTab('check')} title="Checks"><ShieldCheck size={14} style={{marginRight:4}}/>Check</button>
+            <button className={`tab ${activeTab === 'info' ? 'active' : ''}`} onClick={() => setActiveTab('info')}><Info size={14} /> Info</button>
+            <button className={`tab ${activeTab === 'layer' ? 'active' : ''}`} onClick={() => setActiveTab('layer')}><Layers size={14} /> Layer</button>
+            <button className={`tab ${activeTab === 'check' ? 'active' : ''}`} onClick={() => setActiveTab('check')}><ShieldCheck size={14} /> Check</button>
           </div>
           
           <div className="panel-content">
             {activeTab === 'info' && (
               <>
-                {selectedEntities.length === 0 ? (
-                  <>
-                    <h3 className="panel-section-title">Load Info</h3>
-                    <div className="info-row"><span className="info-label">Entities</span><span>{Object.keys(document.entities).length}</span></div>
-                    <div className="info-row"><span className="info-label">Layers</span><span>{Object.keys(document.layers).length}</span></div>
-                  </>
+                {activeTool === 'measure' ? (
+                  <div style={{color: 'var(--accent-color)', padding: 10, background: 'rgba(59, 130, 246, 0.1)', borderRadius: 4}}>
+                     <p style={{fontWeight: 'bold', margin: '0 0 8px 0'}}>Measure Tool Active</p>
+                     <p style={{fontSize: 12}}>Click two points on the canvas to measure the distance between them.</p>
+                  </div>
+                ) : selectedEntities.length === 0 ? (
+                  <div style={{color: '#888', fontSize: 13}}>Select an entity to view properties.</div>
                 ) : (
                   <>
-                    <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom: 16}}>
-                       <h3 className="panel-section-title" style={{margin:0}}>Operations</h3>
-                       <button className="btn" onClick={handleDeleteSelected} title="Delete"><Trash2 size={14} /></button>
+                    <h3 className="panel-section-title">Operations</h3>
+                    <div style={{display:'flex', gap: 6, marginBottom: 16}}>
+                      <button className="btn flex-1" onClick={handleArrayCopy}><Copy size={14} /> Array</button>
+                      <button className="btn flex-1" onClick={handleOffset}><MoveHorizontal size={14} /> Offset</button>
+                      <button className="btn flex-1" onClick={handleFillet}><CornerUpLeft size={14} /> Fillet</button>
+                    </div>
+                    {selectedEntities.length === 2 && (
+                       <button className="btn w-full mb-4" onClick={handleSubtract}><Scissors size={14} /> Subtract</button>
+                    )}
+                    
+                    <div className="prop-group">
+                      <p className="group-label">ARRAY SETTINGS</p>
+                      <div className="prop-row"><span className="prop-label">Count X/Y</span>
+                        <input type="number" className="input-field" value={arraySettings.countX} onChange={e => setArraySettings({...arraySettings, countX: Number(e.target.value)})} style={{width: 40}} />
+                        <input type="number" className="input-field" value={arraySettings.countY} onChange={e => setArraySettings({...arraySettings, countY: Number(e.target.value)})} style={{width: 40, marginLeft: 4}} />
+                      </div>
+                      <div className="prop-row"><span className="prop-label">Pitch X/Y</span>
+                        <input type="number" className="input-field" value={arraySettings. pitchX} onChange={e => setArraySettings({...arraySettings, pitchX: Number(e.target.value)})} style={{width: 40}} />
+                        <input type="number" className="input-field" value={arraySettings.pitchY} onChange={e => setArraySettings({...arraySettings, pitchY: Number(e.target.value)})} style={{width: 40, marginLeft: 4}} />
+                      </div>
                     </div>
                     
-                    <div style={{display:'flex', gap: 8, marginBottom: 16}}>
-                      <button className="btn" style={{flex:1}} onClick={handleChainSelected} title="Chain selected entities (requires 2+ lines)"><Link size={14} /> Chain</button>
-                      <button className="btn primary" style={{flex:1}} onClick={handleArrayCopy}><Copy size={14} /> Array</button>
+                    <div className="prop-group">
+                      <p className="group-label">OFFSET / FILLET SETTINGS</p>
+                      <div className="prop-row"><span className="prop-label">Offset Dist</span><input type="number" step="0.01" className="input-field" value={offsetValue} onChange={e => setOffsetValue(Number(e.target.value))} /></div>
+                      <div className="prop-row"><span className="prop-label">Fillet Radius</span><input type="number" step="0.1" className="input-field" value={filletValue} onChange={e => setFilletValue(Number(e.target.value))} /></div>
                     </div>
-
-                    <div className="array-config" style={{background: '#333', padding: 10, borderRadius: 4, marginBottom: 20}}>
-                      <p style={{fontSize: 11, margin: '0 0 8px 0', color: '#888'}}>ARRAY SETTINGS</p>
-                      <div className="prop-row"><span className="prop-label">Count X</span><input type="number" className="input-field" value={arraySettings.countX} onChange={e => setArraySettings({...arraySettings, countX: Number(e.target.value)})} /></div>
-                      <div className="prop-row"><span className="prop-label">Count Y</span><input type="number" className="input-field" value={arraySettings.countY} onChange={e => setArraySettings({...arraySettings, countY: Number(e.target.value)})} /></div>
-                      <div className="prop-row"><span className="prop-label">Pitch X</span><input type="number" className="input-field" value={arraySettings.pitchX} onChange={e => setArraySettings({...arraySettings, pitchX: Number(e.target.value)})} /></div>
-                      <div className="prop-row"><span className="prop-label">Pitch Y</span><input type="number" className="input-field" value={arraySettings.pitchY} onChange={e => setArraySettings({...arraySettings, pitchY: Number(e.target.value)})} /></div>
-                    </div>
-
+                    
                     <h3 className="panel-section-title">Selected Properties</h3>
-                    {selectedEntities.map(ent => (
+                    {selectedEntities.length === 1 && selectedEntities.map(ent => (
                       <div key={ent.id} className="selection-info-group">
                         <div className="info-row"><span className="info-label">Type</span><span>{ent.type}</span></div>
-                        <div className="info-row"><span className="info-label">Protected</span><span>{ent.isProtected ? 'Yes' : 'No'}</span></div>
-                        <hr className="divider" />
+                        <div className="info-row">
+                          <span className="info-label">Protected</span>
+                          <input type="checkbox" checked={ent.isProtected || false} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { isProtected: e.target.checked }, store))} />
+                        </div>
+                        
+                        {ent.type === 'circle' && (
+                          <>
+                            <div className="prop-row"><span className="prop-label">Radius</span><input type="number" step="0.1" className="input-field" value={ent.radius} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { radius: Number(e.target.value) }, store))} /></div>
+                            <div className="prop-row"><span className="prop-label">Center X</span><input type="number" step="0.1" className="input-field" value={ent.center.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: Number(e.target.value), y: ent.center.y } }, store))} /></div>
+                            <div className="prop-row"><span className="prop-label">Center Y</span><input type="number" step="0.1" className="input-field" value={ent.center.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: ent.center.x, y: Number(e.target.value) } }, store))} /></div>
+                          </>
+                        )}
+                        {ent.type === 'line' && (
+                          <>
+                            <div className="prop-row"><span className="prop-label">Start X</span><input type="number" step="0.1" className="input-field" value={ent.start.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { start: { x: Number(e.target.value), y: ent.start.y } }, store))} /></div>
+                            <div className="prop-row"><span className="prop-label">Start Y</span><input type="number" step="0.1" className="input-field" value={ent.start.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { start: { x: ent.start.x, y: Number(e.target.value) } }, store))} /></div>
+                            <div className="prop-row"><span className="prop-label">End X</span><input type="number" step="0.1" className="input-field" value={ent.end.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { end: { x: Number(e.target.value), y: ent.end.y } }, store))} /></div>
+                            <div className="prop-row"><span className="prop-label">End Y</span><input type="number" step="0.1" className="input-field" value={ent.end.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { end: { x: ent.end.x, y: Number(e.target.value) } }, store))} /></div>
+                          </>
+                        )}
                       </div>
                     ))}
+                    {selectedEntities.length > 1 && <div className="info-row"><span className="info-label">Multiple selected</span><span>{selectedEntities.length}</span></div>}
                   </>
                 )}
               </>
@@ -216,6 +267,29 @@ export const AppLayout: React.FC = () => {
                     </div>
                   </div>
                 ))}
+              </>
+            )}
+
+            {activeTab === 'check' && (
+              <>
+                {diagnostics && (diagnostics.unsupportedEntityCount > 0 || diagnostics.openEdges > 0) && (
+                   <div style={{color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '10px', borderRadius: 4, marginBottom: 16}}>
+                     <h4 style={{margin: '0 0 8px 0', fontSize: 13}}><ShieldCheck size={14} style={{verticalAlign: 'middle', marginRight: 4}}/> Diagnostics Warnings</h4>
+                     {diagnostics.unsupportedEntityCount > 0 && <div style={{fontSize: 12}}>Unsupported entities skipped: {diagnostics.unsupportedEntityCount}</div>}
+                     {diagnostics.openEdges > 0 && <div style={{fontSize: 12}}>Open edges detected: {diagnostics.openEdges}</div>}
+                     {diagnostics.errors.map((err, i) => <div key={i} style={{fontSize: 12}}>{err}</div>)}
+                   </div>
+                )}
+                <h3 className="panel-section-title">Opening Ratio</h3>
+                <div className="prop-group">
+                  <div className="prop-row"><span className="prop-label">Total Opening Area</span><span style={{color: 'var(--accent-color)', fontWeight: 'bold'}}>{totalArea ? totalArea.toFixed(3) : '0.000'} mm²</span></div>
+                  <div className="prop-row"><span className="prop-label">Frame Area</span><input type="number" className="input-field" value={frameArea} onChange={e => setFrameArea(Number(e.target.value))} /></div>
+                  <div className="divider-h" />
+                  <div className="prop-row"><span className="prop-label">Opening Ratio</span><span style={{fontSize: 18, color: '#4ade80', fontWeight: 'bold'}}>{totalArea ? ((totalArea / frameArea) * 100).toFixed(4) : '0.0000'} %</span></div>
+                </div>
+                <button className="btn primary w-full" onClick={async () => {
+                   if(workerRef.current) setTotalArea(await workerRef.current.calculateTotalArea(Object.values(document.entities)));
+                }} style={{marginTop: 12}}>Recalculate Area</button>
               </>
             )}
           </div>

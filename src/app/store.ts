@@ -162,10 +162,12 @@ export const useAppStore = create<AppState>((set) => ({
     };
   }),
 
-  loadDocument: (doc, diagnostics = null) => set({
-    document: doc,
-    diagnostics,
-    selectedEntityIds: new Set(),
+  loadDocument: (doc, diag) => set({ 
+    document: doc, 
+    diagnostics: diag || undefined, 
+    selectedEntityIds: new Set(), 
+    undoStack: [], 
+    redoStack: [],
     zoom: 1,
     pan: { x: 0, y: 0 }
   }),

@@ -1,5 +1,5 @@
 import makerjs from 'makerjs';
-import { DrawingDocument, Entity } from '../types/schema';
+import { DrawingDocument } from '../types/schema';
 
 export const documentToMakerModel = (doc: DrawingDocument): makerjs.IModel => {
   const model: makerjs.IModel = {
