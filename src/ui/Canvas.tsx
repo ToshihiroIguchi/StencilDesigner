@@ -29,11 +29,15 @@ export const Canvas: React.FC = () => {
 
   // Initialize
   useEffect(() => {
-    if (!canvasRef.current || projectInitialized.current) return;
-    paper.setup(canvasRef.current);
-    projectInitialized.current = true;
-    const tool = new paper.Tool();
-    toolRef.current = tool;
+    if (!canvasRef.current) return;
+    
+    if (!projectInitialized.current) {
+      paper.setup(canvasRef.current);
+      toolRef.current = new paper.Tool();
+      projectInitialized.current = true;
+    }
+    
+    const tool = toolRef.current!;
 
     tool.onMouseMove = (event: paper.ToolEvent) => {
       const snap = findSnapPoint(event.point, getSnapOptions());
@@ -94,7 +98,13 @@ export const Canvas: React.FC = () => {
       const toolType = useAppStore.getState().activeTool;
       if (!tempItem || !startPoint) return;
       const snap = findSnapPoint(event.point, getSnapOptions());
-      const currentPoint = snap ? new paper.Point(snap.point.x, snap.point.y) : event.point;
+      let currentPoint = snap ? new paper.Point(snap.point.x, snap.point.y) : event.point;
+
+      if (event.modifiers.shift && (toolType === 'line' || toolType === 'box')) {
+        const vector = currentPoint.subtract(startPoint);
+        vector.angle = Math.round(vector.angle / 45) * 45;
+        currentPoint = startPoint.add(vector);
+      }
 
       if (toolType === 'line') (tempItem as paper.Path).segments[1].point = currentPoint;
       else if (toolType === 'box') {
@@ -116,7 +126,14 @@ export const Canvas: React.FC = () => {
       const toolType = useAppStore.getState().activeTool;
       if (!tempItem || !startPoint) return;
       const snap = findSnapPoint(event.point, getSnapOptions());
-      const endPoint = snap ? new paper.Point(snap.point.x, snap.point.y) : event.point;
+      let endPoint = snap ? new paper.Point(snap.point.x, snap.point.y) : event.point;
+
+      if (event.modifiers.shift && (toolType === 'line' || toolType === 'box')) {
+        const vector = endPoint.subtract(startPoint);
+        vector.angle = Math.round(vector.angle / 45) * 45;
+        endPoint = startPoint.add(vector);
+      }
+
       let newEntity: Entity | null = null;
       if (toolType === 'line') {
         newEntity = { id: `line_${Date.now()}`, type: 'line', layer: '0', start: { x: startPoint.x, y: startPoint.y }, end: { x: endPoint.x, y: endPoint.y } };
@@ -140,7 +157,57 @@ export const Canvas: React.FC = () => {
       if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelected(); }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+
+    const canvasEl = canvasRef.current;
+    
+    // Zoom implementation
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const mousePosition = new paper.Point(e.offsetX, e.offsetY);
+      const viewPosition = paper.view.viewToProject(mousePosition);
+      
+      const factor = 1.1;
+      if (e.deltaY < 0) paper.view.zoom *= factor;
+      else paper.view.zoom /= factor;
+      
+      const newViewPosition = paper.view.viewToProject(mousePosition);
+      paper.view.center = paper.view.center.add(viewPosition.subtract(newViewPosition));
+    };
+    canvasEl.addEventListener('wheel', handleWheel, { passive: false });
+
+    // Pan implementation
+    let isPanning = false;
+    let lastPanPos = { x: 0, y: 0 };
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (e.button === 1 || e.button === 2) { // Middle or Right click
+        isPanning = true;
+        lastPanPos = { x: e.clientX, y: e.clientY };
+      }
+    };
+    const handleMouseMove = (e: MouseEvent) => {
+      if (isPanning) {
+        const dx = e.clientX - lastPanPos.x;
+        const dy = e.clientY - lastPanPos.y;
+        paper.view.center = paper.view.center.subtract(new paper.Point(dx / paper.view.zoom, dy / paper.view.zoom));
+        lastPanPos = { x: e.clientX, y: e.clientY };
+      }
+    };
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 1 || e.button === 2) isPanning = false;
+    };
+    
+    canvasEl.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      canvasEl.removeEventListener('wheel', handleWheel);
+      canvasEl.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
   }, [activeTool, setCursorCoords, undo, redo, gridSnap, gridSize, objectSnap, deleteSelected, clearSelection, selectEntity, executeCommand, store]);
 
   // Sync Data -> View
