@@ -19,6 +19,7 @@ interface AppState {
   gridSnap: boolean;
   gridSize: number;
   objectSnap: boolean;
+  showGrid: boolean;
   
   // Diagnostics & Import Info
   diagnostics: Diagnostics | null;
@@ -34,7 +35,7 @@ interface AppState {
   clearSelection: () => void;
   updateZoom: (zoomDelta: number, cursorPt?: { x: number; y: number }) => void;
   setPan: (pan: { x: number; y: number }) => void;
-  setGridSettings: (settings: { gridSnap?: boolean, gridSize?: number, objectSnap?: boolean }) => void;
+  setGridSettings: (settings: { gridSnap?: boolean, gridSize?: number, objectSnap?: boolean, showGrid?: boolean }) => void;
   
   // Command Actions
   executeCommand: (command: Command) => void;
@@ -68,9 +69,10 @@ export const useAppStore = create<AppState>((set) => ({
   pan: { x: 0, y: 0 },
   cursorCoords: { x: 0, y: 0 },
   
-  gridSnap: false,
+  gridSnap: true,
   gridSize: 1.0,
   objectSnap: true,
+  showGrid: true,
   
   diagnostics: null,
 

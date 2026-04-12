@@ -57,26 +57,45 @@ export const Canvas: React.FC = () => {
 
     const { left, right, top, bottom } = paper.view.bounds;
     const zoom = paper.view.zoom;
-    const startX = Math.floor(left / gridSize) * gridSize;
-    const endX = Math.ceil(right / gridSize) * gridSize;
-    const startY = Math.floor(top / gridSize) * gridSize;
-    const endY = Math.ceil(bottom / gridSize) * gridSize;
+    const base = gridSize;
+    const levels = [base * 0.1, base, base * 10, base * 100];
+    
+    levels.forEach((step) => {
+      const pixelSize = step * zoom;
+      if (pixelSize < 4) return;
+      
+      let opacity = 0.15;
+      if (pixelSize > 40) opacity = Math.min(0.5, 0.15 + (pixelSize - 40) / 200);
+      
+      const isBase = Math.abs(step - base) < 0.001;
+      const isMajor = step > base;
+      const isSub = step < base;
+      if (isSub) opacity *= 0.3; 
+      if (isMajor) opacity = Math.max(opacity * 2.0, 0.35);
+      if (isBase) opacity = Math.max(opacity, 0.25);
 
-    const gridPath = new paper.CompoundPath({
-      strokeColor: new paper.Color(1, 1, 1, 0.05),
-      strokeWidth: 1,
-      strokeScaling: false,
-      guide: true
+      const gridPath = new paper.CompoundPath({
+        strokeColor: new paper.Color('#444444'),
+        strokeWidth: 1,
+        strokeScaling: false,
+        guide: true
+      });
+
+      // Increase opacity for grey lines to remain visible
+      gridPath.opacity = opacity * 1.5;
+
+      const startX = Math.floor(left / step) * step;
+      const startY = Math.floor(top / step) * step;
+
+      for (let x = startX; x <= right + step; x += step) {
+        gridPath.moveTo(new paper.Point(x, top));
+        gridPath.lineTo(new paper.Point(x, bottom));
+      }
+      for (let y = startY; y <= bottom + step; y += step) {
+        gridPath.moveTo(new paper.Point(left, y));
+        gridPath.lineTo(new paper.Point(right, y));
+      }
     });
-
-    for (let x = startX; x <= endX; x += gridSize) {
-      gridPath.moveTo(new paper.Point(x, top));
-      gridPath.lineTo(new paper.Point(x, bottom));
-    }
-    for (let y = startY; y <= endY; y += gridSize) {
-      gridPath.moveTo(new paper.Point(left, y));
-      gridPath.lineTo(new paper.Point(right, y));
-    }
 
     paper.project.layers.find(l => l.name === 'mainLayer')?.activate();
     paper.view.update();
@@ -247,6 +266,7 @@ export const Canvas: React.FC = () => {
     };
     const up = () => panning = false;
     canvasRef.current.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('keydown', (e) => { if (e.key === 'g' || e.key === 'G') setGridSettings({ showGrid: !useAppStore.getState().showGrid }); });
     canvasRef.current.addEventListener('mousedown', down);
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);

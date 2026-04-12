@@ -26,7 +26,7 @@ export const AppLayout: React.FC = () => {
     activeTool, setActiveTool, loadDocument, document, diagnostics, cursorCoords, 
     selectedEntityIds, executeCommand, undo, redo, undoStack, redoStack,
     toggleLayerVisibility, toggleLayerLock, deleteSelected,
-    gridSnap, gridSize, setGridSettings
+    gridSnap, gridSize, objectSnap, showGrid, setGridSettings
   } = store;
   
   const [activeTab, setActiveTab] = useState<'info' | 'layers' | 'checks' | 'loadinfo'>('info');
@@ -127,6 +127,7 @@ export const AppLayout: React.FC = () => {
       <header className="app-header">
         <h1 className="header-title">StencilDesigner</h1>
         <div className="header-actions">
+          <button className="btn" onClick={() => setGridSettings({ showGrid: !showGrid })} title="Toggle Grid" style={{color: showGrid ? 'var(--accent-color)' : 'inherit'}}>{showGrid ? <Eye size={16} /> : <EyeOff size={16} />}</button>
           <button className="btn" onClick={() => setGridSettings({ gridSnap: !gridSnap })} title="Grid Snap" style={{color: gridSnap ? 'var(--accent-color)' : 'inherit'}}><Magnet size={16} /></button>
           <input type="number" step="0.1" className="input-field" value={gridSize} onChange={(e) => setGridSettings({ gridSize: Number(e.target.value) })} style={{width: 50}} />
           <div className="divider-v" />
