@@ -125,7 +125,10 @@ export const AppLayout: React.FC = () => {
   return (
     <div className="app-container">
       <header className="app-header">
-        <h1 className="header-title">StencilDesigner</h1>
+        <div className="header-brand">
+          <img src="/logo.png" alt="StencilDesigner Logo" className="header-logo" />
+          <h1 className="header-title">StencilDesigner</h1>
+        </div>
         <div className="header-actions">
           <button className="btn" onClick={() => setGridSettings({ showGrid: !showGrid })} title="Toggle Grid" style={{color: showGrid ? 'var(--accent-color)' : 'inherit'}}>{showGrid ? <Eye size={16} /> : <EyeOff size={16} />}</button>
           <button className="btn" onClick={() => setGridSettings({ gridSnap: !gridSnap })} title="Grid Snap" style={{color: gridSnap ? 'var(--accent-color)' : 'inherit'}}><Magnet size={16} /></button>

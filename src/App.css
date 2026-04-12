@@ -43,6 +43,17 @@ body {
   box-sizing: border-box;
 }
 
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.header-logo {
+  height: 28px;
+  width: auto;
+}
+
 .header-title {
   margin: 0;
   font-size: 16px;
