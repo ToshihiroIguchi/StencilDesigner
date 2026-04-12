@@ -27,7 +27,7 @@ export const AppLayout: React.FC = () => {
     activeTool, setActiveTool, loadDocument, document, diagnostics, cursorCoords, 
     selectedEntityIds, executeCommand, undo, redo, undoStack, redoStack,
     toggleLayerVisibility, toggleLayerLock, deleteSelected,
-    gridSnap, gridSize, showGrid, setGridSettings,
+    gridSnap, gridSize, objectSnap, showGrid, setGridSettings,
     hudValues, zoom, pan
   } = store;
   
@@ -212,7 +212,6 @@ export const AppLayout: React.FC = () => {
               </div>
             )}
 
-            <div className="coords-overlay">X: {cursorCoords.x.toFixed(3)}, Y: {cursorCoords.y.toFixed(3)}</div>
             {measurement && (
               <div className="measurement-overlay">
                 <div style={{fontWeight:'bold', fontSize:12, marginBottom:4}}>Measurement</div>
@@ -396,6 +395,35 @@ export const AppLayout: React.FC = () => {
           </div>
         </aside>
       </div>
+      
+      <footer className="app-status-bar">
+        <div className="status-group">
+          <div className="status-item">
+            <span className="status-label">L:</span>
+            <span className="status-value">{Object.keys(document.entities).length} ent</span>
+          </div>
+          <div className="status-divider" />
+          <div className="status-item">
+            <span className="status-label">Cursor</span>
+            <span className="status-value accent">X: {cursorCoords.x.toFixed(3)}</span>
+            <span className="status-value accent">Y: {cursorCoords.y.toFixed(3)}</span>
+          </div>
+        </div>
+
+        <div className="status-group">
+          <div className="status-item">
+            <span className="status-label">Snap:</span>
+            <span className="status-value" style={{color: gridSnap ? '#4ade80' : 'var(--text-muted)'}}>{gridSnap ? 'GRID' : 'OFF'}</span>
+            <span className="status-value" style={{color: objectSnap ? '#4ade80' : 'var(--text-muted)'}}>{objectSnap ? '/ OBJ' : ''}</span>
+            <span className="status-label">({gridSize}mm)</span>
+          </div>
+          <div className="status-divider" />
+          <div className="status-item">
+            <span className="status-label">Zoom:</span>
+            <span className="status-value">{(zoom * 100).toFixed(0)}%</span>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

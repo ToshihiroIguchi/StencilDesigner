@@ -202,15 +202,56 @@ body {
 }
 
 .coords-overlay {
-  position: absolute;
-  bottom: 16px;
-  right: 16px;
-  background-color: rgba(30, 30, 30, 0.8);
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-family: monospace;
-  font-size: 12px;
+  display: none; /* Removed in favor of status bar */
+}
+
+/* Status Bar */
+.app-status-bar {
+  height: 28px;
+  background-color: var(--bg-header);
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 11px;
   color: var(--text-muted);
+  box-sizing: border-box;
+  z-index: 2000;
+}
+
+.status-group {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.status-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-label {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.status-value {
+  color: var(--text-highlight);
+  font-weight: 600;
+}
+
+.status-value.accent {
+  color: #4ade80; /* Success/Coordinate accent */
+}
+
+.status-divider {
+  width: 1px;
+  height: 14px;
+  background-color: var(--border-color);
+  margin: 0 4px;
 }
 
 /* Right Panel */
