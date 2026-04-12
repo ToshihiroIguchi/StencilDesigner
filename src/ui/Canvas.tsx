@@ -16,7 +16,7 @@ export const Canvas: React.FC = () => {
   const { 
     document: appDocument, setCursorCoords, activeTool, executeCommand,
     selectEntity, clearSelection, selectedEntityIds,
-    gridSnap, gridSize, objectSnap, showGrid
+    gridSnap, gridSize, objectSnap, showGrid, setHudValues, setPan, updateZoom
   } = store;
 
   const itemsRef = useRef<Map<string, paper.Item>>(new Map());
@@ -113,6 +113,11 @@ export const Canvas: React.FC = () => {
       if (containerRef.current && paper.view) {
         const rect = containerRef.current.getBoundingClientRect();
         paper.view.viewSize = new paper.Size(rect.width, rect.height);
+        // Sync initial view state to store
+        useAppStore.setState({ 
+          zoom: paper.view.zoom, 
+          pan: { x: paper.view.center.x, y: paper.view.center.y } 
+        });
         renderGrid();
       }
     };
@@ -158,15 +163,24 @@ export const Canvas: React.FC = () => {
       if (!temp || !start) return;
       const p = getSnappedPoint(e.point);
       const type = useAppStore.getState().activeTool;
-      if (type === 'line') (temp as paper.Path).segments[1].point = p;
-      else if (type === 'box') {
+      if (type === 'line') {
+        (temp as paper.Path).segments[1].point = p;
+        const dist = start.getDistance(p);
+        const angle = Math.atan2(p.y - start.y, p.x - start.x) * 180 / Math.PI;
+        setHudValues({ length: dist, angle: angle });
+      } else if (type === 'box') {
         temp.remove();
+        const w = Math.abs(p.x - start.x);
+        const h = Math.abs(p.y - start.y);
         temp = new paper.Path.Rectangle(new paper.Rectangle(start, p));
         temp.strokeColor = new paper.Color('#00ff00'); temp.strokeWidth = 1.5; temp.strokeScaling = false;
+        setHudValues({ width: w, height: h });
       } else if (type === 'circle') {
         temp.remove();
-        temp = new paper.Path.Circle(start, start.getDistance(p));
+        const rad = start.getDistance(p);
+        temp = new paper.Path.Circle(start, rad);
         temp.strokeColor = new paper.Color('#00ff00'); temp.strokeWidth = 1.5; temp.strokeScaling = false;
+        setHudValues({ radius: rad });
       }
     };
 
@@ -184,7 +198,7 @@ export const Canvas: React.FC = () => {
         if (rad > 0.001) ent = { id: `circle_${Date.now()}`, type: 'circle', layer: '0', center: {x:start.x,y:start.y}, radius: rad };
       }
       if (ent) executeCommand(new AddEntityCommand(ent.id, ent, store));
-      temp.remove(); temp = null; start = null;
+      temp.remove(); temp = null; start = null; setHudValues(null);
     };
     return () => { tool.remove(); };
   }, [activeTool, gridSnap, gridSize, objectSnap, appDocument, selectedEntityIds]);
@@ -252,6 +266,12 @@ export const Canvas: React.FC = () => {
       if (e.deltaY < 0) paper.view.zoom *= factor; else paper.view.zoom /= factor;
       const nw = paper.view.viewToProject(m);
       paper.view.center = paper.view.center.add(old.subtract(nw));
+      
+      // Update store for rulers
+      useAppStore.setState({ 
+        zoom: paper.view.zoom, 
+        pan: { x: paper.view.center.x, y: paper.view.center.y } 
+      });
       renderGrid();
     };
     let panning = false; let last = { x: 0, y: 0 };
@@ -261,6 +281,11 @@ export const Canvas: React.FC = () => {
         const d = { x: e.clientX - last.x, y: e.clientY - last.y };
         paper.view.center = paper.view.center.subtract(new paper.Point(d.x / paper.view.zoom, d.y / paper.view.zoom));
         last = { x: e.clientX, y: e.clientY };
+        
+        // Update store for rulers
+        useAppStore.setState({ 
+          pan: { x: paper.view.center.x, y: paper.view.center.y } 
+        });
         renderGrid();
       }
     };

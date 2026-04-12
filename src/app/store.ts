@@ -24,6 +24,9 @@ interface AppState {
   // Diagnostics & Import Info
   diagnostics: Diagnostics | null;
   
+  hudValues: { length?: number; width?: number; height?: number; radius?: number; angle?: number } | null;
+  setHudValues: (values: { length?: number; width?: number; height?: number; radius?: number; angle?: number } | null) => void;
+
   // History State
   undoStack: Command[];
   redoStack: Command[];
@@ -75,6 +78,9 @@ export const useAppStore = create<AppState>((set) => ({
   showGrid: true,
   
   diagnostics: null,
+
+  hudValues: null,
+  setHudValues: (values) => set({ hudValues: values }),
 
   undoStack: [],
   redoStack: [],

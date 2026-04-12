@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import Ruler from '@scena/react-ruler';
 import { useAppStore } from '../app/store';
 import type { ToolType } from '../app/store';
-import { MousePointer2, Spline, Square, Circle, CircleDashed, FileUp, Save, Settings, FileDown, Undo2, Redo2, Layers, ShieldCheck, Info, FilePlus, Eye, EyeOff, Lock, Unlock, Magnet, Copy, Trash2, Scissors, MoveHorizontal, Ruler, CornerUpLeft } from 'lucide-react';
+import { MousePointer2, Spline, Square, Circle, CircleDashed, FileUp, Save, Settings, FileDown, Undo2, Redo2, Layers, ShieldCheck, Info, FilePlus, Eye, EyeOff, Lock, Unlock, Magnet, Copy, Trash2, Scissors, MoveHorizontal, Ruler as RulerIcon, CornerUpLeft } from 'lucide-react';
 import * as Comlink from 'comlink';
 import type { GeometryWorker } from '../workers/geometryWorker';
 import { Canvas } from './Canvas';
@@ -17,7 +18,7 @@ const TOOLS: { id: ToolType; icon: React.ReactNode; label: string }[] = [
   { id: 'box', icon: <Square size={20} />, label: 'Box' },
   { id: 'circle', icon: <Circle size={20} />, label: 'Circle' },
   { id: 'arc', icon: <CircleDashed size={20} />, label: 'Arc' },
-  { id: 'measure', icon: <Ruler size={20} />, label: 'Measure' },
+  { id: 'measure', icon: <RulerIcon size={20} />, label: 'Measure' },
 ];
 
 export const AppLayout: React.FC = () => {
@@ -26,7 +27,8 @@ export const AppLayout: React.FC = () => {
     activeTool, setActiveTool, loadDocument, document, diagnostics, cursorCoords, 
     selectedEntityIds, executeCommand, undo, redo, undoStack, redoStack,
     toggleLayerVisibility, toggleLayerLock, deleteSelected,
-    gridSnap, gridSize, objectSnap, showGrid, setGridSettings
+    gridSnap, gridSize, objectSnap, showGrid, setGridSettings,
+    hudValues, zoom, pan
   } = store;
   
   const [activeTab, setActiveTab] = useState<'info' | 'layers' | 'checks' | 'loadinfo'>('info');
@@ -38,6 +40,7 @@ export const AppLayout: React.FC = () => {
   const [frameArea, setFrameArea] = useState(10000);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const workerRef = useRef<Comlink.Remote<GeometryWorker> | null>(null);
 
   useEffect(() => {
@@ -166,18 +169,60 @@ export const AppLayout: React.FC = () => {
           <button className="tool-btn"><Settings size={20} /></button>
         </aside>
 
-        <main className="canvas-area">
-          <Canvas />
-          <div className="coords-overlay">X: {cursorCoords.x.toFixed(3)}, Y: {cursorCoords.y.toFixed(3)}</div>
-          {measurement && (
-            <div className="measurement-overlay">
-              <div style={{fontWeight:'bold', fontSize:12, marginBottom:4}}>Measurement</div>
-              <div className="info-row"><span>Distance</span><span>{measurement.dist.toFixed(4)} mm</span></div>
-              <div className="info-row"><span>dX</span><span>{measurement.dx.toFixed(4)} mm</span></div>
-              <div className="info-row"><span>dY</span><span>{measurement.dy.toFixed(4)} mm</span></div>
-              <button className="btn" style={{marginTop:8, width:'100%', padding:'2px'}} onClick={() => setMeasurement(null)}>Clear</button>
-            </div>
-          )}
+        <main className="canvas-area-wrapper">
+          <div className="ruler-corner" />
+          <div className="ruler-horizontal">
+            <Ruler
+              type="horizontal"
+              zoom={zoom}
+              unit={50}
+              scroll={-pan.x * zoom + (containerRef.current?.offsetWidth || 0) / 2}
+              style={{ display: 'block', width: '100%', height: '100%' }}
+              backgroundColor="#111"
+              lineColor="#888"
+              textColor="#eee"
+            />
+          </div>
+          <div className="ruler-vertical">
+            <Ruler
+              type="vertical"
+              zoom={zoom}
+              unit={50}
+              scroll={-pan.y * zoom + (containerRef.current?.offsetHeight || 0) / 2}
+              style={{ display: 'block', width: '100%', height: '100%' }}
+              backgroundColor="#111"
+              lineColor="#888"
+              textColor="#eee"
+            />
+          </div>
+          <div className="canvas-container" ref={containerRef}>
+            <Canvas />
+            
+            {/* Real-time HUD */}
+            {hudValues && (
+              <div className="hud-overlay" style={{ 
+                left: (cursorCoords.x - pan.x) * zoom + (containerRef.current?.offsetWidth || 0) / 2 + 15,
+                top: (cursorCoords.y - pan.y) * zoom + (containerRef.current?.offsetHeight || 0) / 2 + 15
+              }}>
+                {hudValues.length !== undefined && <div>L: {hudValues.length.toFixed(3)} mm</div>}
+                {hudValues.angle !== undefined && <div>θ: {hudValues.angle.toFixed(1)}°</div>}
+                {hudValues.width !== undefined && <div>W: {hudValues.width.toFixed(3)} mm</div>}
+                {hudValues.height !== undefined && <div>H: {hudValues.height.toFixed(3)} mm</div>}
+                {hudValues.radius !== undefined && <div>φ: {(hudValues.radius * 2).toFixed(3)} mm</div>}
+              </div>
+            )}
+
+            <div className="coords-overlay">X: {cursorCoords.x.toFixed(3)}, Y: {cursorCoords.y.toFixed(3)}</div>
+            {measurement && (
+              <div className="measurement-overlay">
+                <div style={{fontWeight:'bold', fontSize:12, marginBottom:4}}>Measurement</div>
+                <div className="info-row"><span>Distance</span><span>{measurement.dist.toFixed(4)} mm</span></div>
+                <div className="info-row"><span>dX</span><span>{measurement.dx.toFixed(4)} mm</span></div>
+                <div className="info-row"><span>dY</span><span>{measurement.dy.toFixed(4)} mm</span></div>
+                <button className="btn" style={{marginTop:8, width:'100%', padding:'2px'}} onClick={() => setMeasurement(null)}>Clear</button>
+              </div>
+            )}
+          </div>
         </main>
 
         <aside className="right-panel">
@@ -241,7 +286,9 @@ export const AppLayout: React.FC = () => {
                         
                         {ent.type === 'circle' && (
                           <>
-                        <div className="prop-row"><span className="prop-label">Radius</span><input type="number" step="0.001" className="input-field" value={ent.radius} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { radius: Number(e.target.value) }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Diameter (φ)</span><input type="number" step="0.001" className="input-field" value={ent.radius * 2} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { radius: Number(e.target.value) / 2 }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Radius (R)</span><input type="number" step="0.001" className="input-field" value={ent.radius} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { radius: Number(e.target.value) }, store))} /></div>
+                        <div className="prop-row"><span className="prop-label">Area Ratio</span><span style={{color: (ent.radius * 2) / 0.15 < 1.5 ? '#f87171' : '#4ade80', fontWeight: 'bold'}}>{((ent.radius * 2) / 0.15).toFixed(2)}</span></div>
                         <div className="prop-row"><span className="prop-label">Center X</span><input type="number" step="0.001" className="input-field" value={ent.center.x} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: Number(e.target.value), y: ent.center.y } }, store))} /></div>
                         <div className="prop-row"><span className="prop-label">Center Y</span><input type="number" step="0.001" className="input-field" value={ent.center.y} onChange={e => executeCommand(new UpdateEntityCommand(ent.id, { center: { x: ent.center.x, y: Number(e.target.value) } }, store))} /></div>
                           </>

@@ -12,6 +12,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@scena/react-ruler": "^0.19.0",
     "comlink": "^4.4.2",
     "dxf-parser": "^1.1.2",
     "lucide-react": "^1.8.0",
