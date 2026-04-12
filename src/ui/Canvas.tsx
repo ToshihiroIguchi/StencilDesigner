@@ -64,7 +64,8 @@ export const Canvas: React.FC = () => {
 
     const gridPath = new paper.CompoundPath({
       strokeColor: new paper.Color(1, 1, 1, 0.05),
-      strokeWidth: 1 / zoom,
+      strokeWidth: 1,
+      strokeScaling: false,
       guide: true
     });
 
@@ -123,11 +124,15 @@ export const Canvas: React.FC = () => {
         else if (!e.modifiers.shift) clearSelection();
         return;
       }
-      const style = { strokeColor: new paper.Color('#00ff00'), strokeWidth: 1.5 / paper.view.zoom };
+      const style = { strokeColor: new paper.Color('#00ff00'), strokeWidth: 1.5, strokeScaling: false };
       if (type === 'line') temp = new paper.Path.Line(p, p);
       else if (type === 'box') temp = new paper.Path.Rectangle(p, new paper.Size(0,0));
       else if (type === 'circle') temp = new paper.Path.Circle(p, 0.001);
-      if (temp) { temp.strokeColor = style.strokeColor; temp.strokeWidth = style.strokeWidth; }
+      if (temp) { 
+        temp.strokeColor = style.strokeColor; 
+        temp.strokeWidth = style.strokeWidth;
+        temp.strokeScaling = style.strokeScaling;
+      }
     };
 
     tool.onMouseDrag = (e: paper.ToolEvent) => {
@@ -138,11 +143,11 @@ export const Canvas: React.FC = () => {
       else if (type === 'box') {
         temp.remove();
         temp = new paper.Path.Rectangle(new paper.Rectangle(start, p));
-        temp.strokeColor = new paper.Color('#00ff00'); temp.strokeWidth = 1.5/paper.view.zoom;
+        temp.strokeColor = new paper.Color('#00ff00'); temp.strokeWidth = 1.5; temp.strokeScaling = false;
       } else if (type === 'circle') {
         temp.remove();
         temp = new paper.Path.Circle(start, start.getDistance(p));
-        temp.strokeColor = new paper.Color('#00ff00'); temp.strokeWidth = 1.5/paper.view.zoom;
+        temp.strokeColor = new paper.Color('#00ff00'); temp.strokeWidth = 1.5; temp.strokeScaling = false;
       }
     };
 
@@ -209,12 +214,13 @@ export const Canvas: React.FC = () => {
       }
       if (item) {
         item.strokeColor = new paper.Color(isSelected ? '#3b82f6' : '#ffffff');
-        item.strokeWidth = (isSelected ? 2 : 1) / paper.view.zoom;
+        item.strokeWidth = isSelected ? 2 : 1;
+        item.strokeScaling = false;
         item.visible = appDocument.layers[ent.layer]?.visible ?? true;
       }
     });
     paper.view.update();
-  }, [appDocument.entities, appDocument.layers, selectedEntityIds, store.zoom]);
+  }, [appDocument.entities, appDocument.layers, selectedEntityIds]);
 
   useEffect(() => {
     if (!canvasRef.current || !projectInitialized.current) return;
