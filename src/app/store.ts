@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Entity, Layer, DrawingDocument, Diagnostics } from '../types/schema';
+import type { Entity, DrawingDocument, Diagnostics } from '../types/schema';
 import { Command, CompositeCommand, RemoveEntityCommand } from '../commands';
 
 export type ToolType = 'select' | 'line' | 'box' | 'circle' | 'arc' | 'polyline' | 'text' | 'measure';

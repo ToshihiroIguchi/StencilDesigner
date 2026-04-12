@@ -2,7 +2,8 @@ import * as Comlink from 'comlink';
 import DxfParser from 'dxf-parser';
 import polygonClipping from 'polygon-clipping';
 import * as makerjs from 'makerjs';
-import type { DrawingDocument, Diagnostics, Entity, PolylineEntity, CircleEntity, PathEntity } from '../types/schema';
+import paper from 'paper/dist/paper-core';
+import type { DrawingDocument, Diagnostics, Entity, PathEntity } from '../types/schema';
 
 /**
  * GeometryWorker.ts: Professional GEOMETRY ENGINE.
@@ -91,13 +92,46 @@ export class GeometryWorker {
   }
 
   /**
-   * Area calculation using makerjs.measure.modelArea
+   * Area calculation using Paper.js for high precision arcs and paths
    */
   public calculateTotalArea(entities: Entity[]): number {
+    // Initialize paper for headless calculation if not already
+    if (!paper.project) {
+      paper.setup(new paper.Size(10000, 10000));
+    }
+    
     let total = 0;
     entities.forEach(ent => {
-      const model = this.entityToMakerModel(ent);
-      total += makerjs.measure.modelArea(model);
+      let path: any = null;
+      if (ent.type === 'circle') {
+        path = new paper.Path.Circle([ent.center.x, ent.center.y], ent.radius);
+      } else if (ent.type === 'line') {
+        // Area of a line is 0
+      } else if (ent.type === 'polyline') {
+        path = new paper.Path({ segments: ent.vertices.map(v => [v.x, v.y]), closed: ent.closed });
+      } else if (ent.type === 'path') {
+        path = new paper.Path();
+        ent.segments.forEach((seg, i) => {
+          if (seg.type === 'line') {
+            if (i === 0) path.moveTo([seg.start.x, seg.start.y]);
+            path.lineTo([seg.end.x, seg.end.y]);
+          } else if (seg.type === 'arc') {
+            const startAngle = seg.startAngle * Math.PI / 180;
+            const endAngle = seg.endAngle * Math.PI / 180;
+            const start = new paper.Point(seg.center.x + Math.cos(startAngle) * seg.radius, seg.center.y + Math.sin(startAngle) * seg.radius);
+            const end = new paper.Point(seg.center.x + Math.cos(endAngle) * seg.radius, seg.center.y + Math.sin(endAngle) * seg.radius);
+            const through = new paper.Point(seg.center.x + Math.cos((startAngle + endAngle) / 2) * seg.radius, seg.center.y + Math.sin((startAngle + endAngle) / 2) * seg.radius);
+            if (i === 0) path.moveTo(start);
+            path.arcTo(through, end);
+          }
+        });
+        if (ent.closed) path.closePath();
+      }
+      
+      if (path) {
+        total += Math.abs(path.area);
+        path.remove();
+      }
     });
     return total;
   }
@@ -107,9 +141,13 @@ export class GeometryWorker {
    */
   private makerModelToPathEntity(model: makerjs.IModel, id: string, layer: string): PathEntity | null {
     const chains = makerjs.model.findChains(model);
-    if (!chains || chains.length === 0) return null;
+    if (!chains) return null;
+    
+    // findChains can return an array or a map
+    const chainArray = (Array.isArray(chains) ? chains : Object.values(chains)).flat() as makerjs.IChain[];
+    if (chainArray.length === 0) return null;
 
-    const chain = chains[0];
+    const chain = chainArray[0];
     const pathSegments: PathEntity['segments'] = [];
 
     chain.links.forEach(link => {
@@ -136,7 +174,7 @@ export class GeometryWorker {
     });
 
     return {
-      id, type: 'path', layer, segments: pathSegments, closed: chain.endless
+      id, type: 'path', layer, segments: pathSegments, closed: (chain as makerjs.IChain).endless
     };
   }
 
@@ -171,9 +209,11 @@ export class GeometryWorker {
     const toCoords = (ent: Entity): [number, number][] => {
       const model = this.entityToMakerModel(ent);
       const chains = makerjs.model.findChains(model);
-      if (!chains || chains.length === 0) return [];
+      if (!chains) return [];
+      const chainArray = (Array.isArray(chains) ? chains : Object.values(chains)).flat() as makerjs.IChain[];
+      if (chainArray.length === 0) return [];
       // Use reasonable tolerance for boolean visualization
-      return makerjs.chain.toPoints(chains[0], 0.1).map(p => [p[0], p[1]] as [number, number]);
+      return (makerjs.chain as any).toPoints(chainArray[0], 0.1).map((p: any) => [p[0], p[1]] as [number, number]);
     };
     try {
       const result = polygonClipping.difference([toCoords(subject)], [toCoords(clipper)]);

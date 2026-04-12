@@ -27,7 +27,7 @@ export const AppLayout: React.FC = () => {
     activeTool, setActiveTool, loadDocument, document, diagnostics, cursorCoords, 
     selectedEntityIds, executeCommand, undo, redo, undoStack, redoStack,
     toggleLayerVisibility, toggleLayerLock, deleteSelected,
-    gridSnap, gridSize, objectSnap, showGrid, setGridSettings,
+    gridSnap, gridSize, showGrid, setGridSettings,
     hudValues, zoom, pan
   } = store;
   
@@ -176,7 +176,7 @@ export const AppLayout: React.FC = () => {
               type="horizontal"
               zoom={zoom}
               unit={50}
-              scroll={-pan.x * zoom + (containerRef.current?.offsetWidth || 0) / 2}
+              scrollPos={-pan.x * zoom + (containerRef.current?.offsetWidth || 0) / 2}
               style={{ display: 'block', width: '100%', height: '100%' }}
               backgroundColor="#111"
               lineColor="#888"
@@ -188,7 +188,7 @@ export const AppLayout: React.FC = () => {
               type="vertical"
               zoom={zoom}
               unit={50}
-              scroll={-pan.y * zoom + (containerRef.current?.offsetHeight || 0) / 2}
+              scrollPos={-pan.y * zoom + (containerRef.current?.offsetHeight || 0) / 2}
               style={{ display: 'block', width: '100%', height: '100%' }}
               backgroundColor="#111"
               lineColor="#888"

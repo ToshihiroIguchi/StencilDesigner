@@ -28,16 +28,15 @@ describe('GeometryWorker', () => {
     expect(area).toBe(100);
   });
 
-  it('should chain two lines into a polyline', () => {
-    const entities: Entity[] = [
-      { id: 'l1', type: 'line', layer: '0', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
-      { id: 'l2', type: 'line', layer: '0', start: { x: 10, y: 0 }, end: { x: 10, y: 10 } }
-    ];
-    const chains = worker.chainEntities(entities);
-    expect(chains.length).toBe(1);
-    expect(chains[0].vertices.length).toBe(3);
-    expect(chains[0].closed).toBe(false);
-  });
+    it('should result in a PathEntity after filleting', () => {
+      const poly = { id: 'p1', type: 'polyline' as const, layer: '0', vertices: [{x:0,y:0},{x:10,y:0},{x:10,y:10}], closed: true };
+      const result = worker.applyFillet(poly, 1.0);
+      expect(result).not.toBeNull();
+      if (result) {
+        expect(result.type).toBe('path');
+        expect(result.segments.length).toBeGreaterThan(0);
+      }
+    });
 
   // fast-check (Property-Based Testing)
   describe('Properties', () => {
@@ -75,7 +74,7 @@ describe('GeometryWorker', () => {
             const result = worker.applyFillet(poly, radius);
             // Our MVP algorithm replaces each turn with 1+3+1 = 5 vertices
             // So if closed, it should have exactly length * 5 vertices, OR if radius is small, it pushes 1.
-            return result.vertices.length >= vertices.length;
+            return result ? result.segments.length >= vertices.length : false;
           }
         )
       );

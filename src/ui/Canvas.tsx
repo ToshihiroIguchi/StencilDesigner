@@ -16,7 +16,7 @@ export const Canvas: React.FC = () => {
   const { 
     document: appDocument, setCursorCoords, activeTool, executeCommand,
     selectEntity, clearSelection, selectedEntityIds,
-    gridSnap, gridSize, objectSnap, showGrid, setHudValues, setPan, updateZoom
+    gridSnap, gridSize, objectSnap, showGrid, setHudValues, setGridSettings
   } = store;
 
   const itemsRef = useRef<Map<string, paper.Item>>(new Map());
@@ -29,7 +29,7 @@ export const Canvas: React.FC = () => {
         segments: true,
         stroke: true,
         tolerance: hitTolerance,
-        match: (res) => res.item.layer.name === 'mainLayer'
+        match: (res: paper.HitResult) => res.item.layer.name === 'mainLayer'
       });
       if (hit && hit.type === 'segment') return hit.segment.point;
     }
@@ -105,7 +105,7 @@ export const Canvas: React.FC = () => {
     if (!canvasRef.current || projectInitialized.current) return;
     paper.setup(canvasRef.current);
     (window as any).paper = paper;
-    const gridLayer = new paper.Layer({ name: 'gridLayer', locked: true });
+    new paper.Layer({ name: 'gridLayer', locked: true });
     const mainLayer = new paper.Layer({ name: 'mainLayer' });
     mainLayer.activate();
     projectInitialized.current = true;
@@ -121,7 +121,9 @@ export const Canvas: React.FC = () => {
         renderGrid();
       }
     };
-    const observer = new ResizeObserver(handleResize);
+    const observer = new ResizeObserver((_entries: ResizeObserverEntry[]) => {
+      handleResize();
+    });
     observer.observe(containerRef.current!);
     handleResize();
     return () => { observer.disconnect(); if (paper.project) paper.project.remove(); projectInitialized.current = false; };
