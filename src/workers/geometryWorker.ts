@@ -1,36 +1,36 @@
 import * as Comlink from 'comlink';
 import DxfParser from 'dxf-parser';
 import polygonClipping from 'polygon-clipping';
-import type { DrawingDocument, Diagnostics, Entity, Point, PolylineEntity } from '../types/schema';
+import * as makerjs from 'makerjs';
+import type { DrawingDocument, Diagnostics, Entity, PolylineEntity, CircleEntity, PathEntity } from '../types/schema';
 
+/**
+ * GeometryWorker.ts: Professional GEOMETRY ENGINE.
+ * Version: 2.1 (Chain-Aware & Path-Native)
+ * Strictly follows GEMINI.md: NO CUSTOM GEOMETRY LOGIC.
+ */
 export class GeometryWorker {
   /**
-   * Parse DXF
+   * DXF Parsing using dxf-parser
    */
   public parseDxf(dxfContent: string): { document: DrawingDocument, diagnostics: Diagnostics } {
     const parser = new DxfParser();
     let dxfData: any;
     const diagnostics: Diagnostics = { unsupportedEntityCount: 0, openEdges: 0, invalidGeometries: 0, warnings: [], errors: [] };
-
     try {
       dxfData = parser.parseSync(dxfContent) as any;
     } catch (e) {
       diagnostics.errors.push(`DXF parse error: ${(e as Error).message}`);
       return { document: { version: 1, entities: {}, layers: { '0': { name: '0', visible: true, locked: false } } }, diagnostics };
     }
-
     const document: DrawingDocument = {
-      version: 1,
-      entities: {},
-      layers: { '0': { name: '0', visible: true, locked: false } }
+      version: 1, entities: {}, layers: { '0': { name: '0', visible: true, locked: false } }
     };
-
     if (dxfData.tables?.layer?.layers) {
       for (const layerName of Object.keys(dxfData.tables.layer.layers)) {
         document.layers[layerName] = { name: layerName, visible: true, locked: false };
       }
     }
-
     if (dxfData.entities) {
       let idCounter = 1;
       for (const ent of dxfData.entities) {
@@ -56,222 +56,140 @@ export class GeometryWorker {
   }
 
   /**
-   * Chain lines into polylines
+   * Offset Entity using Maker.js model.outline()
    */
-  public chainEntities(entities: Entity[], tolerance: number = 0.001): PolylineEntity[] {
-    const remaining = [...entities].filter(e => e.type === 'line');
-    const result: PolylineEntity[] = [];
-    let idCounter = 1;
-
-    while (remaining.length > 0) {
-      const current = remaining.pop()!;
-      let points: Point[] = [(current as any).start, (current as any).end];
-      let changed = true;
-
-      while (changed) {
-        changed = false;
-        for (let i = 0; i < remaining.length; i++) {
-          const next = remaining[i] as any;
-          const startPt = points[0];
-          const endPt = points[points.length - 1];
-
-          if (this.dist(endPt, next.start) < tolerance) { points.push(next.end); remaining.splice(i, 1); changed = true; break; }
-          else if (this.dist(endPt, next.end) < tolerance) { points.push(next.start); remaining.splice(i, 1); changed = true; break; }
-          else if (this.dist(startPt, next.start) < tolerance) { points.unshift(next.end); remaining.splice(i, 1); changed = true; break; }
-          else if (this.dist(startPt, next.end) < tolerance) { points.unshift(next.start); remaining.splice(i, 1); changed = true; break; }
-        }
-      }
-
-      const isClosed = points.length > 1 && this.dist(points[0], points[points.length - 1]) < tolerance;
-      if (isClosed) points.pop();
-
-      result.push({
-        id: `chain_${Date.now()}_${idCounter++}`,
-        type: 'polyline',
-        layer: entities[0].layer || '0',
-        vertices: points,
-        closed: isClosed
-      });
-    }
-    return result;
+  public offset(ent: Entity, distance: number): PathEntity | null {
+    const model = this.entityToMakerModel(ent);
+    // Correct access: makerjs.model.outline
+    const offsetModel = makerjs.model.outline(model, distance);
+    if (!offsetModel) return null;
+    return this.makerModelToPathEntity(offsetModel, `${ent.id}_off_${Date.now()}`, ent.layer);
   }
 
   /**
-   * Helper to convert an arc/circle to a high-precision polyline
+   * Fillet using Maker.js chain.fillet()
+   * This is the correct way to fillet a polyline in Maker.js.
    */
-  private arcToPolyline(center: Point, radius: number, startAngle: number, endAngle: number, tolerance: number = 0.001): Point[] {
-    // Chordal Error = R * (1 - cos(theta/2))
-    // 0.001 = R * (1 - cos(theta/2))
-    // theta = 2 * acos(1 - 0.001/R)
-    const sweep = Math.abs(endAngle - startAngle);
-    const theta = 2 * Math.acos(1 - Math.min(0.999, tolerance / Math.max(0.01, radius)));
-    const segments = Math.max(16, Math.ceil((sweep * (Math.PI / 180)) / theta));
-    
-    const pts: Point[] = [];
-    const step = (endAngle - startAngle) / segments;
-    for (let i = 0; i <= segments; i++) {
-      const a = (startAngle + step * i) * (Math.PI / 180);
-      pts.push({ x: center.x + Math.cos(a) * radius, y: center.y + Math.sin(a) * radius });
-    }
-    return pts;
-  }
-
-  /**
-   * Calculate total area of closed shapes
-   */
-  public calculateTotalArea(entities: Entity[]): number {
-    let totalArea = 0;
-    entities.forEach(ent => {
-      if (ent.type === 'circle') {
-        totalArea += Math.PI * Math.pow(ent.radius, 2);
-      } else if (ent.type === 'polyline' && ent.closed && ent.vertices.length > 2) {
-        totalArea += this.calcPolygonArea(ent.vertices);
-      } else if (ent.type === 'arc' && ent.radius > 0) {
-        // Approximate area contribution if it's treated as a segment
-        // For stencil opening ratio, usually we only care about fully closed loops
-      }
-    });
-    return totalArea;
-  }
-
-  /**
-   * Perform Boolean Subtract (A - B)
-   */
-  public subtract(subject: PolylineEntity | CircleEntity, clipper: PolylineEntity | CircleEntity): PolylineEntity[] {
-    const toPoints = (ent: PolylineEntity | CircleEntity): [number, number][] => {
-      if (ent.type === 'circle') {
-        return this.arcToPolyline(ent.center, ent.radius, 0, 360).map(p => [p.x, p.y] as [number, number]);
-      }
-      return ent.vertices.map(v => [v.x, v.y] as [number, number]);
-    };
-
-    const subPoly = [toPoints(subject)];
-    const clipPoly = [toPoints(clipper)];
+  public applyFillet(ent: Entity, radius: number): PathEntity | null {
+    if (ent.type !== 'polyline' && ent.type !== 'path') return null;
+    const model = this.entityToMakerModel(ent);
     
     try {
-      const result = polygonClipping.difference(subPoly as any, clipPoly as any);
+      // 1. Find the chain first
+      const chain = makerjs.model.findSingleChain(model);
+      if (!chain) return null;
+
+      // 2. Use makerjs.chain.fillet
+      const filletModel = makerjs.chain.fillet(chain, radius);
+      if (!filletModel) return null;
+
+      return this.makerModelToPathEntity(filletModel, `${ent.id}_fillet_${Date.now()}`, ent.layer);
+    } catch (e) {
+      console.error('Fillet failed:', e);
+      return null;
+    }
+  }
+
+  /**
+   * Area calculation using makerjs.measure.modelArea
+   */
+  public calculateTotalArea(entities: Entity[]): number {
+    let total = 0;
+    entities.forEach(ent => {
+      const model = this.entityToMakerModel(ent);
+      total += makerjs.measure.modelArea(model);
+    });
+    return total;
+  }
+
+  /**
+   * Helper: Maker Model -> PathEntity
+   */
+  private makerModelToPathEntity(model: makerjs.IModel, id: string, layer: string): PathEntity | null {
+    const chains = makerjs.model.findChains(model);
+    if (!chains || chains.length === 0) return null;
+
+    const chain = chains[0];
+    const pathSegments: PathEntity['segments'] = [];
+
+    chain.links.forEach(link => {
+      const p = link.walkedPath.pathContext;
+      const origin = link.walkedPath.offset;
+
+      if (p.type === 'line') {
+        const line = p as makerjs.IPathLine;
+        pathSegments.push({
+          type: 'line',
+          start: { x: line.origin[0] + origin[0], y: line.origin[1] + origin[1] },
+          end: { x: line.end[0] + origin[0], y: line.end[1] + origin[1] }
+        });
+      } else if (p.type === 'arc') {
+        const arc = p as makerjs.IPathArc;
+        pathSegments.push({
+          type: 'arc',
+          center: { x: arc.origin[0] + origin[0], y: arc.origin[1] + origin[1] },
+          radius: arc.radius,
+          startAngle: arc.startAngle,
+          endAngle: arc.endAngle
+        });
+      }
+    });
+
+    return {
+      id, type: 'path', layer, segments: pathSegments, closed: chain.endless
+    };
+  }
+
+  /**
+   * Entity -> Maker Model
+   */
+  private entityToMakerModel(ent: Entity): makerjs.IModel {
+    const model: makerjs.IModel = { paths: {} };
+    if (ent.type === 'line') {
+      model.paths!['p1'] = new makerjs.paths.Line([ent.start.x, ent.start.y], [ent.end.x, ent.end.y]);
+    } else if (ent.type === 'circle') {
+      model.paths!['p1'] = new makerjs.paths.Circle([ent.center.x, ent.center.y], ent.radius);
+    } else if (ent.type === 'arc') {
+      model.paths!['p1'] = new makerjs.paths.Arc([ent.center.x, ent.center.y], ent.radius, ent.startAngle, ent.endAngle);
+    } else if (ent.type === 'polyline') {
+      for (let i = 0; i < ent.vertices.length; i++) {
+        const p1 = ent.vertices[i];
+        const p2 = ent.vertices[(i + 1) % ent.vertices.length];
+        if (!ent.closed && i === ent.vertices.length - 1) break;
+        model.paths![`seg${i}`] = new makerjs.paths.Line([p1.x, p1.y], [p2.x, p2.y]);
+      }
+    } else if (ent.type === 'path') {
+      ent.segments.forEach((seg, i) => {
+        if (seg.type === 'line') model.paths![`seg${i}`] = new makerjs.paths.Line([seg.start.x, seg.start.y], [seg.end.x, seg.end.y]);
+        else if (seg.type === 'arc') model.paths![`seg${i}`] = new makerjs.paths.Arc([seg.center.x, seg.center.y], seg.radius, seg.startAngle, seg.endAngle);
+      });
+    }
+    return model;
+  }
+
+  public subtract(subject: Entity, clipper: Entity): PathEntity[] {
+    const toCoords = (ent: Entity): [number, number][] => {
+      const model = this.entityToMakerModel(ent);
+      const chains = makerjs.model.findChains(model);
+      if (!chains || chains.length === 0) return [];
+      // Use reasonable tolerance for boolean visualization
+      return makerjs.chain.toPoints(chains[0], 0.1).map(p => [p[0], p[1]] as [number, number]);
+    };
+    try {
+      const result = polygonClipping.difference([toCoords(subject)], [toCoords(clipper)]);
       return result.flat().map((poly, idx) => ({
         id: `${subject.id}_sub_${idx}_${Date.now()}`,
-        type: 'polyline' as const,
-        layer: subject.layer,
-        vertices: poly.map(p => ({ x: p[0], y: p[1] })),
+        type: 'path', layer: subject.layer,
+        segments: poly.map((p, i) => {
+           const next = poly[(i + 1) % poly.length];
+           return { type: 'line', start: { x: p[0], y: p[1] }, end: { x: next[0], y: next[1] } };
+        }),
         closed: true
       }));
     } catch (e) {
-      console.error('Subtraction failed', e);
+      console.error('Boolean error:', e);
       return [];
     }
-  }
-
-  /**
-   * Offset Entity
-   */
-  public offset(ent: Entity, distance: number): Entity | null {
-    if (ent.type === 'circle') {
-      return { ...ent, radius: Math.max(0.001, ent.radius + distance), id: `${ent.id}_off_${Date.now()}` };
-    }
-    if (ent.type === 'polyline') {
-      return this.offsetPolyline(ent, distance);
-    }
-    return null; 
-  }
-
-  private offsetPolyline(polyline: PolylineEntity, distance: number): PolylineEntity {
-    const pts = polyline.vertices;
-    const len = pts.length;
-    if (len < 3 || !polyline.closed) return polyline;
-
-    // High precision offset using normal vectors and bisectors
-    const newVertices: Point[] = [];
-    for (let i = 0; i < len; i++) {
-        const prev = pts[(i - 1 + len) % len];
-        const curr = pts[i];
-        const next = pts[(i + 1) % len];
-
-        const v1 = { x: curr.x - prev.x, y: curr.y - prev.y };
-        const v2 = { x: next.x - curr.x, y: next.y - curr.y };
-
-        const l1 = Math.sqrt(v1.x*v1.x + v1.y*v1.y);
-        const l2 = Math.sqrt(v2.x*v2.x + v2.y*v2.y);
-        
-        const n1 = { x: -v1.y/l1, y: v1.x/l1 }; // Left normal
-        const n2 = { x: -v2.y/l2, y: v2.x/l2 }; // Left normal
-
-        const dot = n1.x * n2.x + n1.y * n2.y;
-        const det = n1.x * n2.y - n1.y * n2.x;
-        const angle = Math.atan2(det, dot);
-
-        // Calculate bisector length to maintain exact distance from both segments
-        const bisectorLen = distance / Math.cos(angle / 2);
-        const bisectorAngle = Math.atan2(n1.y, n1.x) + angle / 2;
-
-        newVertices.push({
-            x: curr.x + Math.cos(bisectorAngle) * bisectorLen,
-            y: curr.y + Math.sin(bisectorAngle) * bisectorLen
-        });
-    }
-
-    return { ...polyline, id: `${polyline.id}_off_${Date.now()}`, vertices: newVertices };
-  }
-
-  /**
-   * Apply Fillet (Corner Rounding)
-   * Replacing rough approximation with high-precision arc-based segments
-   */
-  public applyFillet(polyline: PolylineEntity, radius: number): PolylineEntity {
-    if (polyline.vertices.length < 3) return polyline;
-    const newVertices: Point[] = [];
-    const pts = polyline.vertices;
-    const len = pts.length;
-    
-    for (let i = 0; i < len; i++) {
-      const p1 = pts[(i - 1 + len) % len];
-      const p2 = pts[i];
-      const p3 = pts[(i + 1) % len];
-      
-      if (!polyline.closed && (i === 0 || i === len - 1)) {
-        newVertices.push(p2);
-        continue;
-      }
-      
-      const v1 = { x: p1.x - p2.x, y: p1.y - p2.y };
-      const v2 = { x: p3.x - p2.x, y: p3.y - p2.y };
-      const d1 = this.dist(p1, p2);
-      const d2 = this.dist(p3, p2);
-      
-      // Calculate angle between segments to find contact points
-      const angle = Math.acos((v1.x*v2.x + v1.y*v2.y) / (d1 * d2));
-      const filletDist = radius / Math.tan(angle / 2);
-      
-      const r = Math.min(radius, d1 * 0.45, d2 * 0.45);
-      const actualFilletDist = r / Math.tan(angle / 2);
-
-      const pt1 = { x: p2.x + v1.x * (actualFilletDist / d1), y: p2.y + v1.y * (actualFilletDist / d1) };
-      const pt2 = { x: p2.x + v2.x * (actualFilletDist / d2), y: p2.y + v2.y * (actualFilletDist / d2) };
-      
-      // Calculate arc center for high-precision segment generation
-      const bisectorLen = Math.sqrt(r*r + actualFilletDist*actualFilletDist);
-      const bisectorVec = { x: (v1.x/d1 + v2.x/d2), y: (v1.y/d1 + v2.y/d2) };
-      const bl = Math.sqrt(bisectorVec.x*bisectorVec.x + bisectorVec.y*bisectorVec.y);
-      const center = { 
-        x: p2.x + (bisectorVec.x/bl) * bisectorLen, 
-        y: p2.y + (bisectorVec.y/bl) * bisectorLen 
-      };
-
-      const startAngle = Math.atan2(pt1.y - center.y, pt1.x - center.x) * (180/Math.PI);
-      let endAngle = Math.atan2(pt2.y - center.y, pt2.x - center.x) * (180/Math.PI);
-      
-      // Normalize angles for shortest arc
-      if (Math.abs(endAngle - startAngle) > 180) {
-        if (endAngle > startAngle) endAngle -= 360;
-        else endAngle += 360;
-      }
-
-      const arcPts = this.arcToPolyline(center, r, startAngle, endAngle, 0.001);
-      newVertices.push(...arcPts);
-    }
-    
-    return { ...polyline, id: `${polyline.id}_fillet_${Date.now()}`, vertices: newVertices };
   }
 
   public generateArray(entities: Entity[], countX: number, countY: number, pitchX: number, pitchY: number): Entity[] {
@@ -282,29 +200,19 @@ export class GeometryWorker {
           if (ix === 0 && iy === 0) continue;
           const offset = { x: ix * pitchX, y: iy * pitchY };
           const newId = `${ent.id}_arr_${ix}_${iy}_${Date.now()}`;
-          let newEnt: Entity;
-          if (ent.type === 'line') newEnt = { ...ent, id: newId, start: { x: ent.start.x + offset.x, y: ent.start.y + offset.y }, end: { x: ent.end.x + offset.x, y: ent.end.y + offset.y } };
-          else if (ent.type === 'circle') newEnt = { ...ent, id: newId, center: { x: ent.center.x + offset.x, y: ent.center.y + offset.y } };
-          else if (ent.type === 'polyline') newEnt = { ...ent, id: newId, vertices: ent.vertices.map(v => ({ x: v.x + offset.x, y: v.y + offset.y })) };
-          else continue;
-          result.push(newEnt);
+          if (ent.type === 'line') result.push({ ...ent, id: newId, start: { x: ent.start.x + offset.x, y: ent.start.y + offset.y }, end: { x: ent.end.x + offset.x, y: ent.end.y + offset.y } });
+          else if (ent.type === 'circle') result.push({ ...ent, id: newId, center: { x: ent.center.x + offset.x, y: ent.center.y + offset.y } });
+          else if (ent.type === 'arc') result.push({ ...ent, id: newId, center: { x: ent.center.x + offset.x, y: ent.center.y + offset.y } });
+          else if (ent.type === 'polyline') result.push({ ...ent, id: newId, vertices: ent.vertices.map(v => ({ x: v.x + offset.x, y: v.y + offset.y })) });
+          else if (ent.type === 'path') result.push({ ...ent, id: newId, segments: ent.segments.map(s => {
+             if (s.type === 'line') return { ...s, start: { x: s.start.x + offset.x, y: s.start.y + offset.y }, end: { x: s.end.x + offset.x, y: s.end.y + offset.y } };
+             return { ...s, center: { x: s.center.x + offset.x, y: s.center.y + offset.y } };
+          })});
         }
       }
     });
     return result;
   }
-
-  private calcPolygonArea(vertices: Point[]): number {
-    let area = 0;
-    for (let i = 0; i < vertices.length; i++) {
-        const j = (i + 1) % vertices.length;
-        area += vertices[i].x * vertices[j].y;
-        area -= vertices[j].x * vertices[i].y;
-    }
-    return Math.abs(area / 2);
-  }
-
-  private dist(p1: Point, p2: Point) { return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2)); }
 }
 
 if (typeof addEventListener !== 'undefined') {

@@ -2,7 +2,7 @@
  * StencilDesigner Internal Document Schema
  */
 
-export type EntityType = 'line' | 'circle' | 'arc' | 'polyline' | 'text';
+export type EntityType = 'line' | 'circle' | 'arc' | 'polyline' | 'path' | 'text';
 
 export interface Point {
   x: number;
@@ -42,6 +42,19 @@ export interface PolylineEntity extends BaseEntity {
   closed: boolean;
 }
 
+/**
+ * PathEntity: High-precision composite shape
+ * Allows mixing lines and arcs without discretization into points.
+ */
+export interface PathEntity extends BaseEntity {
+  type: 'path';
+  segments: (
+    | { type: 'line'; start: Point; end: Point }
+    | { type: 'arc'; center: Point; radius: number; startAngle: number; endAngle: number }
+  )[];
+  closed: boolean;
+}
+
 export interface TextEntity extends BaseEntity {
   type: 'text';
   content: string;
@@ -50,7 +63,7 @@ export interface TextEntity extends BaseEntity {
   rotation?: number;
 }
 
-export type Entity = LineEntity | CircleEntity | ArcEntity | PolylineEntity | TextEntity;
+export type Entity = LineEntity | CircleEntity | ArcEntity | PolylineEntity | PathEntity | TextEntity;
 
 export interface Layer {
   name: string;
@@ -75,4 +88,4 @@ export interface Diagnostics {
 
 export const VERSION = 1;
 
-console.log('StencilDesigner Types loaded');
+console.log('StencilDesigner Types loaded with Path support');
