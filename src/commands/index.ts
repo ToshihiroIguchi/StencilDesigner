@@ -57,12 +57,16 @@ export class UpdateEntityCommand implements Command {
   private changes: Partial<Entity>;
   private store: any;
 
-  constructor(entityId: string, changes: Partial<Entity>, store: any) {
+  constructor(entityId: string, changes: Partial<Entity>, store: any, previousData?: Partial<Entity>) {
     this.entityId = entityId;
     this.changes = changes;
     this.store = store;
-    const existing = this.store.document.entities[entityId];
-    this.previousData = existing ? { ...existing } : {};
+    if (previousData) {
+      this.previousData = previousData;
+    } else {
+      const existing = this.store.document.entities[entityId];
+      this.previousData = existing ? { ...existing } : {};
+    }
   }
 
   execute() {
