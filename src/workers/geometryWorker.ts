@@ -4,6 +4,7 @@ import polygonClipping from 'polygon-clipping';
 import * as makerjs from 'makerjs';
 import paper from 'paper/dist/paper-core';
 import type { DrawingDocument, Diagnostics, Entity, PathEntity } from '../types/schema';
+import { TopologyEngine, ManufacturingRules, AnalysisResult } from '../geometry/TopologyEngine';
 
 /**
  * GeometryWorker.ts: Professional GEOMETRY ENGINE.
@@ -54,6 +55,14 @@ export class GeometryWorker {
       }
     }
     return { document, diagnostics };
+  }
+
+  /**
+   * Performs manufacturing analysis on the given entities.
+   */
+  public async analyze(entities: Entity[], _rules: ManufacturingRules): Promise<AnalysisResult> {
+    const engine = new TopologyEngine();
+    return engine.analyze(entities);
   }
 
   /**

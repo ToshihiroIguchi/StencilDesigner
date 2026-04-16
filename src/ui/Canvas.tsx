@@ -3,6 +3,9 @@ import paper from 'paper';
 import { useAppStore } from '../app/store';
 import type { Entity } from '../types/schema';
 import { AddEntityCommand, UpdateEntityCommand, CompositeCommand } from '../commands';
+import * as Comlink from 'comlink';
+import type { GeometryWorker } from '../workers/geometryWorker';
+import { MANUFACTURING_RULES } from '../geometry/constants';
 
 /**
  * Canvas.tsx: Solid CAD Foundation with Path Support.
@@ -12,9 +15,11 @@ export const Canvas: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const store = useAppStore();
+  const workerRef = useRef<Comlink.Remote<GeometryWorker> | null>(null);
+  const analysisDebounceRef = useRef<NodeJS.Timeout | null>(null);
   
   const { 
-    document: appDocument, setCursorCoords, activeTool, executeCommand,
+    document: appDocument, setCursorCoords, executeCommand,
     selectEntity, clearSelection, selectedEntityIds,
     gridSnap, gridSize, objectSnap, showGrid, setHudValues, setGridSettings
   } = store;
@@ -111,9 +116,14 @@ export const Canvas: React.FC = () => {
     paper.setup(canvasRef.current);
     (window as any).paper = paper;
     new paper.Layer({ name: 'gridLayer', locked: true });
-    new paper.Layer({ name: 'mainLayer' });
     new paper.Layer({ name: 'interactionLayer' });
+    new paper.Layer({ name: 'analysisLayer', opacity: 0.6 }); // Analysis results overlay
+    new paper.Layer({ name: 'mainLayer' });
     new paper.Layer({ name: 'handleLayer' });
+
+    // Initialize Worker
+    const worker = new Worker(new URL('../workers/geometryWorker.ts', import.meta.url), { type: 'module' });
+    workerRef.current = Comlink.wrap<GeometryWorker>(worker);
     paper.project.layers.find(l => l.name === 'mainLayer')?.activate();
     projectInitialized.current = true;
     const handleResize = () => {
@@ -166,7 +176,7 @@ export const Canvas: React.FC = () => {
         const handleHit = paper.project.hitTest(e.point, {
           segments: true, stroke: true, fill: true,
           tolerance: 8 / zoom,
-          match: (res) => res.item.layer.name === 'handleLayer'
+          match: (res: any) => res.item.layer.name === 'handleLayer'
         });
 
         if (handleHit && handleHit.item.data) {
@@ -184,13 +194,13 @@ export const Canvas: React.FC = () => {
           segments: true,
           stroke: true,
           tolerance: 10 / zoom,
-          match: (res) => res.item.layer.name === 'interactionLayer'
+          match: (res: any) => res.item.layer.name === 'interactionLayer'
         });
 
         const hit = edgeHit || paper.project.hitTest(e.point, {
           fill: true,
           tolerance: 0, // 面判定は厳密に
-          match: (res) => res.item.layer.name === 'interactionLayer'
+          match: (res: any) => res.item.layer.name === 'interactionLayer'
         });
 
         if (hit?.item?.data?.id) {
@@ -360,7 +370,7 @@ export const Canvas: React.FC = () => {
     Object.entries(appDocument.entities).forEach(([id, ent]) => {
       const isSelected = selectedEntityIds.has(id);
       
-      const createItem = (purpose: 'render' | 'interaction') => {
+      const createItem = () => {
         let path: paper.Item | null = null;
         if (ent.type === 'line') path = new paper.Path.Line([ent.start.x, ent.start.y], [ent.end.x, ent.end.y]);
         else if (ent.type === 'circle') path = new paper.Path.Circle([ent.center.x, ent.center.y], ent.radius);
@@ -384,7 +394,7 @@ export const Canvas: React.FC = () => {
 
       // 1. Render Item (Visual)
       mainLayer.activate();
-      const visualItem = createItem('render');
+      const visualItem = createItem();
       if (visualItem) {
         visualItem.data = { id };
         visualItem.strokeColor = new paper.Color(isSelected ? '#3b82f6' : '#ffffff');
@@ -395,15 +405,15 @@ export const Canvas: React.FC = () => {
 
       // 2. Interaction Item (Hidden, but hit-testable)
       interactionLayer.activate();
-      const pickItem = createItem('interaction');
+      const pickItem = createItem();
       if (pickItem) {
         pickItem.data = { id, role: 'interaction' };
         pickItem.strokeColor = new paper.Color(0, 0, 0, 0.001); // Almost invisible but exists
         pickItem.strokeWidth = 15 / zoom; // Widened stroke for easier grab
         pickItem.strokeScaling = false;
-        // Closed paths get a transparent fill for interior grabbing
+        // Closed paths get a subtle blue tint for loop-closed feedback
         if ((ent.type === 'circle' || (ent.type === 'polyline' && ent.closed) || (ent.type === 'path' && ent.closed))) {
-          pickItem.fillColor = new paper.Color(0, 0, 0, 0.001);
+          pickItem.fillColor = new paper.Color(59, 130, 246, 0.08); // Subtle blue tint
         }
         pickItem.visible = visualItem?.visible ?? true;
       }
@@ -449,6 +459,71 @@ export const Canvas: React.FC = () => {
     paper.project.layers.find(l => l.name === 'mainLayer')?.activate();
     paper.view.update();
   }, [appDocument.entities, appDocument.layers, selectedEntityIds]);
+
+  // --- Manufacturing Analysis Trigger ---
+  useEffect(() => {
+    if (!workerRef.current) return;
+
+    if (analysisDebounceRef.current) clearTimeout(analysisDebounceRef.current);
+    
+    analysisDebounceRef.current = setTimeout(async () => {
+      if (!workerRef.current) return;
+      const entities = Object.values(appDocument.entities);
+      const result = await workerRef.current.analyze(entities, MANUFACTURING_RULES);
+      store.setAnalysisResult(result);
+    }, 500);
+
+    return () => { if (analysisDebounceRef.current) clearTimeout(analysisDebounceRef.current); };
+  }, [appDocument.entities]);
+
+  // --- Render Analysis Overlays ---
+  useEffect(() => {
+    if (!projectInitialized.current || !paper.project) return;
+    const layer = paper.project.layers.find(l => l.name === 'analysisLayer');
+    if (!layer) return;
+
+    const result = store.analysisResult;
+    layer.activate();
+    layer.removeChildren();
+
+    if (result) {
+      // 1. Dropped Islands (CRITICAL ERROR) - Red Crosshatch
+      result.islands.forEach(pts => {
+        const p = new paper.Path(pts.map(pt => [pt.x, pt.y]));
+        p.closed = true;
+        p.fillColor = new paper.Color('#ef4444');
+        p.opacity = 0.5;
+        p.strokeColor = new paper.Color('#ff0000');
+        p.strokeWidth = 2;
+        p.strokeScaling = false;
+      });
+
+      // 2. Narrow Gaps (CRITICAL ERROR) - Red Highlight/Glow
+      result.narrowGaps.forEach(pts => {
+        const p = new paper.Path(pts.map(pt => [pt.x, pt.y]));
+        p.closed = true;
+        p.fillColor = new paper.Color('#ef4444');
+        p.opacity = 0.7; // Higher visibility for gap fusion
+        p.strokeColor = new paper.Color('#ffffff');
+        p.strokeWidth = 1;
+        p.strokeScaling = false;
+      });
+
+      // 3. Weak Bridges (WARNING) - Yellow
+      result.weakBridges.forEach(pts => {
+        const p = new paper.Path(pts.map(pt => [pt.x, pt.y]));
+        p.closed = true;
+        p.fillColor = new paper.Color('#eab308');
+        p.opacity = 0.4;
+        p.strokeColor = new paper.Color('#eab308');
+        p.strokeWidth = 1;
+        p.strokeScaling = false;
+      });
+    }
+
+    paper.project.layers.find(l => l.name === 'mainLayer')?.activate();
+    paper.view.update();
+  }, [store.analysisResult]);
 
   useEffect(() => {
     if (!canvasRef.current || !projectInitialized.current) return;

@@ -324,8 +324,50 @@ export const AppLayout: React.FC = () => {
             )}
 
             {activeTab === 'checks' && (
-              <>
-                <h3 className="panel-section-title">Opening Ratio</h3>
+              <div className="checks-panel">
+                <h3 className="panel-section-title">Connectivity & Strength</h3>
+                {!store.analysisResult ? (
+                  <div style={{color: '#888', fontSize: 13, padding: 10, textAlign: 'center', border: '1px dashed var(--border-color)', borderRadius: 4}}>
+                    Analysis results pending...
+                  </div>
+                ) : (
+                  <div className="diagnostics-summary">
+                    {/* 1. Dropped Islands (ERROR) */}
+                    <div className="prop-group">
+                      <p className="group-label" style={{color: '#ef4444'}}>CRITICAL: DROPPED ISLANDS</p>
+                      <div className="info-row">
+                        <span className="info-label">Disconnected Components</span>
+                        <span style={{color: store.analysisResult.islands.length > 0 ? '#ef4444' : '#4ade80', fontWeight: 'bold'}}>
+                          {store.analysisResult.islands.length}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 2. Narrow Gaps (ERROR) */}
+                    <div className="prop-group">
+                      <p className="group-label" style={{color: '#ef4444'}}>CRITICAL: NARROW GAPS (&lt;20μm)</p>
+                      <div className="info-row">
+                        <span className="info-label">Fused/Touching Areas</span>
+                        <span style={{color: store.analysisResult.narrowGaps.length > 0 ? '#ef4444' : '#4ade80', fontWeight: 'bold'}}>
+                          {store.analysisResult.narrowGaps.length}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 3. Weak Bridges (WARNING) */}
+                    <div className="prop-group">
+                      <p className="group-label" style={{color: '#eab308'}}>WARNING: WEAK BRIDGES (&lt;20μm)</p>
+                      <div className="info-row">
+                        <span className="info-label">Strength Risk Areas</span>
+                        <span style={{color: store.analysisResult.weakBridges.length > 0 ? '#eab308' : '#4ade80', fontWeight: 'bold'}}>
+                          {store.analysisResult.weakBridges.length}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <h3 className="panel-section-title" style={{marginTop: 24}}>Opening Ratio</h3>
                 <div className="prop-group">
                   <div className="prop-row"><span className="prop-label">Total Opening Area</span><span style={{color: 'var(--accent-color)', fontWeight: 'bold'}}>{totalArea ? totalArea.toFixed(3) : '0.000'} mm²</span></div>
                   <div className="prop-row"><span className="prop-label">Frame Area</span><input type="number" className="input-field" value={frameArea} onChange={e => setFrameArea(Number(e.target.value))} /></div>
@@ -335,7 +377,7 @@ export const AppLayout: React.FC = () => {
                 <button className="btn primary w-full" onClick={async () => {
                    if(workerRef.current) setTotalArea(await workerRef.current.calculateTotalArea(Object.values(document.entities)));
                 }} style={{marginTop: 12}}>Recalculate Area</button>
-              </>
+              </div>
             )}
 
             {activeTab === 'loadinfo' && (

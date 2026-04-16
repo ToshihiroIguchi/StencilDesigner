@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@scena/react-ruler": "^0.19.0",
+    "clipper2-js": "^1.2.4",
     "comlink": "^4.4.2",
     "dxf-parser": "^1.1.2",
     "lucide-react": "^1.8.0",

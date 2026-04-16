@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Entity, DrawingDocument, Diagnostics } from '../types/schema';
 import { Command, CompositeCommand, RemoveEntityCommand } from '../commands';
+import type { AnalysisResult } from '../geometry/TopologyEngine';
 
 export type ToolType = 'select' | 'line' | 'box' | 'circle' | 'arc' | 'polyline' | 'text' | 'measure';
 
@@ -26,6 +27,10 @@ interface AppState {
   
   hudValues: { length?: number; width?: number; height?: number; radius?: number; angle?: number } | null;
   setHudValues: (values: { length?: number; width?: number; height?: number; radius?: number; angle?: number } | null) => void;
+
+  // Analysis Result
+  analysisResult: AnalysisResult | null;
+  setAnalysisResult: (result: AnalysisResult | null) => void;
 
   // History State
   undoStack: Command[];
@@ -81,6 +86,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   hudValues: null,
   setHudValues: (values) => set({ hudValues: values }),
+
+  analysisResult: null,
+  setAnalysisResult: (result) => set({ analysisResult: result }),
 
   undoStack: [],
   redoStack: [],
